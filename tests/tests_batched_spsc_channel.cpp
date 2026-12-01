@@ -1,0 +1,82 @@
+#define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
+#include <doctest/doctest.h>
+
+#include <dice/template-library/batched_spsc_channel.hpp>
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <ranges>
+#include <thread>
+
+TEST_SUITE("batched_spsc_channel") {
+    namespace dtl = dice::template_library;
+
+    static_assert(std::ranges::input_range<dtl::batched_spsc_channel<int>>);
+
+    TEST_CASE("fifo across batches") {
+        // 1000 is not a multiple of the batch size, thus close() must flush a partial batch
+        dtl::batched_spsc_channel<int> chan{7};
+        std::jthread producer{[&chan] {
+            for (int ix = 0; ix < 1000; ++ix) {
+                CHECK(chan.push(ix));
+            }
+            chan.close();
+        }};
+
+        int expected = 0;
+        for (int const value : chan) {
+            CHECK_EQ(value, expected++);
+        }
+        CHECK_EQ(expected, 1000);
+    }
+
+    TEST_CASE("empty") {
+        dtl::batched_spsc_channel<int> chan;
+        CHECK_FALSE(chan.closed());
+        chan.close();
+        CHECK(chan.closed());
+        CHECK(chan.begin() == chan.end());
+    }
+
+    TEST_CASE("flush makes a partial batch visible") {
+        dtl::batched_spsc_channel<int> chan{100};
+        chan.push(1);
+        chan.push(2);
+        CHECK(chan.flush());
+
+        auto it = chan.begin();
+        CHECK_EQ(*it, 1);
+        ++it;
+        CHECK_EQ(*it, 2);
+
+        chan.close();
+        ++it;
+        CHECK(it == chan.end());
+    }
+
+    TEST_CASE("cancel unblocks the producer") {
+        dtl::batched_spsc_channel<int> chan{2};
+        std::atomic<bool> ready = false;
+        std::jthread producer{[&] {
+            for (int ix = 0; ix < 3; ++ix) {
+                CHECK(chan.push(ix));
+            }
+            ready = true;
+            ready.notify_one();
+
+            // without a consumer, the second flush blocks until the cancel
+            CHECK_FALSE(chan.push(3));
+            CHECK_FALSE(chan.flush());
+        }};
+
+        ready.wait(false);
+        std::this_thread::sleep_for(std::chrono::milliseconds{50});// let the producer block in flush()
+        chan.cancel();
+        producer.join();// before the consumer runs, because the consumer also wakes the producer
+
+        // the batch that was flushed before the cancel is still there
+        CHECK(std::ranges::equal(chan, std::array{0, 1}));
+    }
+}
