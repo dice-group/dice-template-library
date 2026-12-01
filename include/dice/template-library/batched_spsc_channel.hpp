@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
+#include <new>
 #include <utility>
 #include <vector>
 
@@ -18,6 +19,8 @@ namespace dice::template_library {
      * Three buffers rotate between producer and consumer, thus there are no allocations after construction.
      *
      * @note the consumer only sees a batch when it is full, or after flush() or close(). This channel is optimized for throughput, NOT latency.
+     * @warning the layout depends on std::hardware_destructive_interference_size, which can change with the compiler and its flags.
+     *      Thus, do not use this channel across the boundary of a shared library.
      */
     template<typename T>
     struct batched_spsc_channel {
@@ -32,11 +35,37 @@ namespace dice::template_library {
         static constexpr uint32_t full_flag = 0b100;   ///< the buffer in slot_ is a batch for the consumer
         static constexpr uint32_t closed_flag = 0b1000;///< the channel is closed
 
-        std::array<std::vector<T>, 3> bufs_;
-        uint32_t push_buf_ = 0;         ///< buffer of the producer
-        uint32_t pop_buf_ = 1;          ///< buffer of the consumer
-        size_t pop_pos_ = 0;            ///< next element in the buffer of the consumer
-        std::atomic<uint32_t> slot_ = 2;///< index of the buffer in transit, plus flags
+        // The data of the producer and of the consumer are on different cache lines, if the size of a cache line is known.
+        // gcc warns that this size depends on the compiler flags, see the warning in the documentation of this class.
+#ifdef __cpp_lib_hardware_interference_size
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Winterference-size"
+#endif
+        static constexpr size_t cache_line = std::hardware_destructive_interference_size;
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic pop
+#endif
+#else
+        static constexpr size_t cache_line = alignof(std::max_align_t);///< not known, thus only a default alignment
+#endif
+
+        struct alignas(cache_line) buffer : std::vector<T> {};
+
+        // only one thread uses a buffer at a time.
+        // Keep this first: with the buffers after slot_, the fields of the producer and of the consumer are on
+        // adjacent cache lines, and the measured throughput is much lower.
+        std::array<buffer, 3> bufs_;
+
+        // producer only
+        alignas(cache_line) uint32_t push_buf_ = 0;         ///< buffer of the producer
+
+        // consumer only
+        alignas(cache_line) uint32_t pop_buf_ = 1;          ///< buffer of the consumer
+        size_t pop_pos_ = 0;                                ///< next element in the buffer of the consumer
+
+        // communication between producer and consumer
+        alignas(cache_line) std::atomic<uint32_t> slot_ = 2;///< index of the buffer in transit, plus flags
 
         /// wait while the flags of slot_ are equal to blocked
         uint32_t wait_while(uint32_t blocked) const noexcept {
@@ -46,6 +75,16 @@ namespace dice::template_library {
                 slot = slot_.load(std::memory_order_acquire);
             }
             return slot;
+        }
+
+        /// exchange the buffer own with the buffer in slot_, and toggle full_flag
+        /// @param slot value of slot_, the producer calls this only if slot is not full, the consumer only if it is full.
+        ///     The other thread does not change the index or full_flag in that state, thus one xor is sufficient
+        ///     and a concurrent closed_flag stays intact.
+        void exchange(uint32_t &own, uint32_t slot) noexcept {
+            slot_.fetch_xor(((slot ^ own) & index_mask) | full_flag, std::memory_order_acq_rel);
+            own = slot & index_mask;
+            slot_.notify_one();
         }
 
         /// consumer: if the buffer is exhausted, exchange it for the next batch (stays empty if closed)
@@ -58,15 +97,8 @@ namespace dice::template_library {
             buf.clear();
             pop_pos_ = 0;
 
-            // CAS, because the producer can set closed_flag concurrently
-            auto slot = wait_while(0);
-            while ((slot & full_flag) && !slot_.compare_exchange_weak(slot, pop_buf_ | (slot & closed_flag),
-                                                                      std::memory_order_acq_rel, std::memory_order_acquire)) {
-            }
-
-            if (slot & full_flag) {
-                pop_buf_ = slot & index_mask;
-                slot_.notify_one();
+            if (auto const slot = wait_while(0); slot & full_flag) {
+                exchange(pop_buf_, slot);
             }
         }
 
@@ -126,16 +158,13 @@ namespace dice::template_library {
                 return !closed();
             }
 
-            // CAS, because the consumer can set closed_flag concurrently
-            auto slot = wait_while(full_flag);
-            if ((slot & closed_flag) || !slot_.compare_exchange_strong(slot, push_buf_ | full_flag,
-                                                                      std::memory_order_acq_rel, std::memory_order_acquire)) {
+            auto const slot = wait_while(full_flag);
+            if (slot & closed_flag) {
                 buf.clear();
                 return false;
             }
 
-            push_buf_ = slot;
-            slot_.notify_one();
+            exchange(push_buf_, slot);
             return true;
         }
 

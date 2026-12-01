@@ -3,6 +3,10 @@
 
 #include <dice/template-library/batched_spsc_channel.hpp>
 
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <chrono>
 #include <ranges>
 #include <thread>
 
@@ -54,13 +58,25 @@ TEST_SUITE("batched_spsc_channel") {
 
     TEST_CASE("cancel unblocks the producer") {
         dtl::batched_spsc_channel<int> chan{2};
-        std::jthread producer{[&chan] {
-            // without a consumer, the producer blocks at the second flush until the cancel
-            while (chan.push(0)) {
+        std::atomic<bool> ready = false;
+        std::jthread producer{[&] {
+            for (int ix = 0; ix < 3; ++ix) {
+                CHECK(chan.push(ix));
             }
+            ready = true;
+            ready.notify_one();
+
+            // without a consumer, the second flush blocks until the cancel
+            CHECK_FALSE(chan.push(3));
             CHECK_FALSE(chan.flush());
         }};
 
+        ready.wait(false);
+        std::this_thread::sleep_for(std::chrono::milliseconds{50});// let the producer block in flush()
         chan.cancel();
+        producer.join();// before the consumer runs, because the consumer also wakes the producer
+
+        // the batch that was flushed before the cancel is still there
+        CHECK(std::ranges::equal(chan, std::array{0, 1}));
     }
 }
