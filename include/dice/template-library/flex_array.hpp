@@ -250,14 +250,14 @@ namespace dice::template_library {
 	 *   The size is fixed and statically known, storage is inline.
 	 * - extent_ == dynamic_extent, max_extent_ == some integer value: behaves like static_vector.
 	 *   The size is a runtime value up to max_extent_, storage is inline.
-	 *   Constructors, resize, push_back and emplace_back throw when max_extent_ is exceeded.
+	 *   Constructors, `resize`, `push_back` and `emplace_back` throw when `max_extent_` is exceeded.
 	 * - extent_ == some integer value, max_extent_ == dynamic_extent: behaves like a
 	 *   small buffer optimized vector (ankerl::svector, requires <ankerl/svector.h>).
 	 *   Up to extent_ elements are stored inline, larger sizes allocate on the heap.
-	 *   There is no size limit: constructors, resize, push_back and emplace_back grow instead of throwing.
+	 *   There is no size limit: constructors, `resize`, `push_back` and `emplace_back` grow instead of throwing.
 	 * - extent_ == max_extent_ == dynamic_extent: behaves like std::vector.
 	 *
-	 * push_back, emplace_back and pop_back are only available if the size is dynamic.
+	 * `push_back`, `emplace_back` and `pop_back` are only available if the size is dynamic.
 	 *
 	 * @tparam T value type
 	 * @tparam extent_ extent of the flex array
@@ -419,14 +419,14 @@ namespace dice::template_library {
 		}
 
 		/**
-		 * Constructs an element from args at the end of the flex_array.
-		 * With max_extent_ == dynamic_extent the array grows as needed,
+		 * Constructs an element from `args` at the end of the `flex_array`.
+		 * With `max_extent_ == dynamic_extent` the array grows as needed,
 		 * beyond the inline buffer if necessary.
 		 *
 		 * @param args constructor args
 		 * @return reference to the new element
-		 * @throws std::length_error if max_extent_ != dynamic_extent and size() == max_extent_
-		 * @note In direct_dynamic_limited_size mode all max_extent_ elements are always alive.
+		 * @throws std::length_error if `max_extent_ != dynamic_extent` and `size() == max_extent_`
+		 * @note In `direct_dynamic_limited_size` mode all `max_extent_` elements are always alive.
 		 *		 Therefore, the new element is constructed as a temporary and move-assigned to its position.
 		 */
 		template<typename ...Args>
@@ -441,7 +441,7 @@ namespace dice::template_library {
 				inner_.set_size(size() + 1);
 				return elem;
 			} else if constexpr (mode == flex_array_mode::sbo_dynamic_size && !std::is_nothrow_constructible_v<value_type, Args...>) {
-				// workaround: ankerl::svector < 1.4.0 increments its size before constructing the element,
+				// workaround: `ankerl::svector` 1.0.3 increments its size before constructing the element,
 				// so a throwing ctor would leave behind an element that was never constructed
 				return inner_.data_.emplace_back(value_type(std::forward<Args>(args)...));
 			} else {
@@ -449,12 +449,12 @@ namespace dice::template_library {
 			}
 		}
 
-		/// @see emplace_back
+		/// @see `emplace_back`
 		constexpr void push_back(value_type const &value) requires (has_dynamic_extent) {
 			emplace_back(value);
 		}
 
-		/// @see emplace_back
+		/// @see `emplace_back`
 		constexpr void push_back(value_type &&value) requires (has_dynamic_extent) {
 			emplace_back(std::move(value));
 		}
@@ -462,8 +462,8 @@ namespace dice::template_library {
 		/**
 		 * Removes the last element.
 		 *
-		 * @pre !empty()
-		 * @note In direct_dynamic_limited_size mode the element is not destroyed, only the size is decreased (same as in resize).
+		 * @pre `!empty()`
+		 * @note In `direct_dynamic_limited_size` mode the element is not destroyed, only the size is decreased (same as in `resize`).
 		 */
 		constexpr void pop_back() noexcept requires (has_dynamic_extent) {
 			assert(!empty());
@@ -495,7 +495,7 @@ namespace dice::template_library {
 		constexpr const_reference operator[](size_type const ix) const noexcept { return inner_.data_[ix]; }
 
 		/**
-		 * @pre !empty()
+		 * @pre `!empty()`
 		 */
 		[[nodiscard]] constexpr auto &front(this auto &&self) noexcept {
 			assert(!self.empty());
@@ -503,7 +503,7 @@ namespace dice::template_library {
 		}
 
 		/**
-		 * @pre !empty()
+		 * @pre `!empty()`
 		 */
 		[[nodiscard]] constexpr auto &back(this auto &&self) noexcept {
 			assert(!self.empty());
