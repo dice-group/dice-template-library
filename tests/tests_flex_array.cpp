@@ -86,6 +86,35 @@ namespace {
 		}
 	};
 
+	// `alive` is the number of objects that are alive
+	// the copy ctor throws if `copies` reaches `throw_on_copy`
+	struct throwing_copy {
+		static inline int alive = 0;
+		static inline int copies = 0;
+		static inline int throw_on_copy = 0;
+
+		int value;
+
+		explicit throwing_copy(int const x) noexcept : value{x} {
+			++alive;
+		}
+
+		throwing_copy(throwing_copy const &other) : value{other.value} {
+			if (++copies == throw_on_copy) {
+				throw std::runtime_error{"copy failed"};
+			}
+			++alive;
+		}
+
+		throwing_copy(throwing_copy &&other) noexcept : value{other.value} {
+			++alive;
+		}
+
+		~throwing_copy() {
+			--alive;
+		}
+	};
+
 	template<typename F, typename ...Args>
 	concept can_emplace_back = requires (F f, Args &&...args) {
 		f.emplace_back(std::forward<Args>(args)...);
@@ -488,6 +517,29 @@ TEST_SUITE("flex_array") {
 			REQUIRE_THROWS_AS(f.emplace_back(-1), std::invalid_argument);
 			REQUIRE_EQ(f.size(), 1);
 			REQUIRE_EQ(f.back().value, 1);
+		}
+
+		SUBCASE("iter ctor with throwing copy ctor") {
+			// the copy with the number `fail_at` throws
+			// each object that was constructed is destroyed exactly once
+			auto const check = [](int const size, int const fail_at) {
+				CAPTURE(size);
+				throwing_copy::alive = 0;
+				{
+					std::vector<throwing_copy> src;
+					for (int ix = 0; ix < size; ++ix) {
+						src.emplace_back(ix);
+					}
+
+					throwing_copy::copies = 0;
+					throwing_copy::throw_on_copy = fail_at;
+					REQUIRE_THROWS_AS((flex_array<throwing_copy, Ext::value, dynamic_extent>(src.begin(), src.end())), std::runtime_error);
+				}
+				REQUIRE_EQ(throwing_copy::alive, 0);
+			};
+
+			check(3, 2); // in the inline buffer of the sbo_dynamic_size mode
+			check(20, 16); // on the heap
 		}
 
 		SUBCASE("swap") {
