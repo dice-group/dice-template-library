@@ -12,6 +12,8 @@
 #include <iterator>
 #include <span>
 #include <stdexcept>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 #if __has_include(<ankerl/svector.h>)
@@ -248,12 +250,14 @@ namespace dice::template_library {
 	 *   The size is fixed and statically known, storage is inline.
 	 * - extent_ == dynamic_extent, max_extent_ == some integer value: behaves like static_vector.
 	 *   The size is a runtime value up to max_extent_, storage is inline.
-	 *   Constructors and resize throw when max_extent_ is exceeded.
+	 *   Constructors, resize, push_back and emplace_back throw when max_extent_ is exceeded.
 	 * - extent_ == some integer value, max_extent_ == dynamic_extent: behaves like a
 	 *   small buffer optimized vector (ankerl::svector, requires <ankerl/svector.h>).
 	 *   Up to extent_ elements are stored inline, larger sizes allocate on the heap.
-	 *   There is no size limit: constructors and resize grow instead of throwing.
+	 *   There is no size limit: constructors, resize, push_back and emplace_back grow instead of throwing.
 	 * - extent_ == max_extent_ == dynamic_extent: behaves like std::vector.
+	 *
+	 * push_back, emplace_back and pop_back are only available if the size is dynamic.
 	 *
 	 * @tparam T value type
 	 * @tparam extent_ extent of the flex array
@@ -414,6 +418,63 @@ namespace dice::template_library {
 			inner_.set_size(new_size);
 		}
 
+		/**
+		 * Constructs an element from args at the end of the flex_array.
+		 * With max_extent_ == dynamic_extent the array grows as needed,
+		 * beyond the inline buffer if necessary.
+		 *
+		 * @param args constructor args
+		 * @return reference to the new element
+		 * @throws std::length_error if max_extent_ != dynamic_extent and size() == max_extent_
+		 * @note In direct_dynamic_limited_size mode all max_extent_ elements are always alive.
+		 *		 Therefore, the new element is constructed as a temporary and move-assigned to its position.
+		 */
+		template<typename ...Args>
+		constexpr reference emplace_back(Args &&...args) requires (has_dynamic_extent && std::constructible_from<value_type, Args...>) {
+			if constexpr (has_max_extent) {
+				if (size() == max_extent) [[unlikely]] {
+					throw std::length_error{"flex_array::emplace_back: maximum size exceeded"};
+				}
+
+				auto &elem = inner_.data_[size()];
+				elem = value_type(std::forward<Args>(args)...);
+				inner_.set_size(size() + 1);
+				return elem;
+			} else if constexpr (mode == flex_array_mode::sbo_dynamic_size && !std::is_nothrow_constructible_v<value_type, Args...>) {
+				// workaround: ankerl::svector < 1.4.0 increments its size before constructing the element,
+				// so a throwing ctor would leave behind an element that was never constructed
+				return inner_.data_.emplace_back(value_type(std::forward<Args>(args)...));
+			} else {
+				return inner_.data_.emplace_back(std::forward<Args>(args)...);
+			}
+		}
+
+		/// @see emplace_back
+		constexpr void push_back(value_type const &value) requires (has_dynamic_extent) {
+			emplace_back(value);
+		}
+
+		/// @see emplace_back
+		constexpr void push_back(value_type &&value) requires (has_dynamic_extent) {
+			emplace_back(std::move(value));
+		}
+
+		/**
+		 * Removes the last element.
+		 *
+		 * @pre !empty()
+		 * @note In direct_dynamic_limited_size mode the element is not destroyed, only the size is decreased (same as in resize).
+		 */
+		constexpr void pop_back() noexcept requires (has_dynamic_extent) {
+			assert(!empty());
+
+			if constexpr (has_max_extent) {
+				inner_.set_size(size() - 1);
+			} else {
+				inner_.data_.pop_back();
+			}
+		}
+
 		[[nodiscard]] constexpr pointer data() noexcept { return inner_.data(); }
 		[[nodiscard]] constexpr const_pointer data() const noexcept { return inner_.data(); }
 
@@ -432,6 +493,22 @@ namespace dice::template_library {
 
 		constexpr reference operator[](size_type const ix) noexcept { return inner_.data_[ix]; }
 		constexpr const_reference operator[](size_type const ix) const noexcept { return inner_.data_[ix]; }
+
+		/**
+		 * @pre !empty()
+		 */
+		[[nodiscard]] constexpr auto &front(this auto &&self) noexcept {
+			assert(!self.empty());
+			return self[0];
+		}
+
+		/**
+		 * @pre !empty()
+		 */
+		[[nodiscard]] constexpr auto &back(this auto &&self) noexcept {
+			assert(!self.empty());
+			return self[self.size() - 1];
+		}
 
 		constexpr auto operator<=>(flex_array const &other) const noexcept = default;
 
