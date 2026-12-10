@@ -451,6 +451,30 @@ TEST_SUITE("flex_array") {
 			check_contents(f, 0);
 		}
 
+		SUBCASE("push_back/emplace_back of own elements") {
+			// each argument is an element of the flex_array itself
+			// some of the calls move all elements to a larger buffer
+			farray f{1, 2, 3, 4, 5};
+			for (int ix = 0; ix < 20; ++ix) {
+				f.push_back(f.front());
+				REQUIRE_EQ(f.back(), 1);
+			}
+
+			farray g{1, 2, 3, 4, 5};
+			for (int ix = 0; ix < 20; ++ix) {
+				g.emplace_back(g.front());
+				REQUIRE_EQ(g.back(), 1);
+			}
+
+			// each call moves the last element to the new end
+			std::string const value(40, 'a');
+			flex_array<std::string, Ext::value, dynamic_extent> s{value};
+			for (int ix = 0; ix < 20; ++ix) {
+				s.push_back(std::move(s.back()));
+				REQUIRE_EQ(s.back(), value);
+			}
+		}
+
 		SUBCASE("emplace_back with multiple args") {
 			flex_array<std::string, Ext::value, dynamic_extent> f;
 			REQUIRE(f.emplace_back(3, 'a') == "aaa");
