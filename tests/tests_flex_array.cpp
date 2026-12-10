@@ -115,6 +115,24 @@ namespace {
 		}
 	};
 
+	// can be constructed, but not assigned
+	struct const_member {
+		int const value = 0;
+
+		const_member() = default;
+
+		explicit const_member(int const x) : value{x} {
+		}
+	};
+
+	// destructor is not noexcept
+	struct throwing_dtor {
+		int value = 0;
+
+		~throwing_dtor() noexcept(false) {
+		}
+	};
+
 	template<typename F, typename ...Args>
 	concept can_emplace_back = requires (F f, Args &&...args) {
 		f.emplace_back(std::forward<Args>(args)...);
@@ -137,6 +155,11 @@ namespace {
 	// a functional cast would reinterpret the pointer, but a construction does not
 	static_assert(!can_emplace_back<flex_array<uintptr_t, dynamic_extent, 5>, int *>);
 	static_assert(!can_emplace_back<flex_array<uintptr_t, dynamic_extent>, int *>);
+	// the limited mode assigns, the growable modes only construct
+	static_assert(!can_emplace_back<flex_array<const_member, dynamic_extent, 5>, int>);
+	static_assert(can_emplace_back<flex_array<const_member, dynamic_extent>, int>);
+	static_assert(can_emplace_back<flex_array<throwing_dtor, dynamic_extent, 5>>);
+	static_assert(can_emplace_back<flex_array<throwing_dtor, dynamic_extent>>);
 
 	template<typename T, size_t n>
 	constexpr bool check_static_size_layout() {
@@ -357,8 +380,10 @@ TEST_SUITE("flex_array") {
 			check_contents(f, 5);
 
 			// full, nothing must change
-			REQUIRE_THROWS_AS(f.push_back(6), std::length_error);
-			REQUIRE_THROWS_AS(f.emplace_back(6), std::length_error);
+			int const six = 6;
+			REQUIRE_THROWS_WITH_AS(f.push_back(six), "flex_array::push_back: maximum size exceeded", std::length_error);
+			REQUIRE_THROWS_WITH_AS(f.push_back(6), "flex_array::push_back: maximum size exceeded", std::length_error);
+			REQUIRE_THROWS_WITH_AS(f.emplace_back(6), "flex_array::emplace_back: maximum size exceeded", std::length_error);
 			check_contents(f, 5);
 
 			while (!f.empty()) {
@@ -382,6 +407,13 @@ TEST_SUITE("flex_array") {
 			REQUIRE_THROWS_AS(f.emplace_back(-1), std::invalid_argument);
 			REQUIRE_EQ(f.size(), 1);
 			REQUIRE_EQ(f.back().value, 1);
+		}
+
+		SUBCASE("push_back/emplace_back with throwing dtor") {
+			flex_array<throwing_dtor, dynamic_extent, 3> f;
+			f.push_back(throwing_dtor{});
+			f.emplace_back();
+			REQUIRE_EQ(f.size(), 2);
 		}
 
 		SUBCASE("constexpr push_back/emplace_back/pop_back") {
@@ -509,6 +541,13 @@ TEST_SUITE("flex_array") {
 			REQUIRE(f.emplace_back(3, 'a') == "aaa");
 			f.push_back("bb");
 			REQUIRE(std::ranges::equal(f, std::array<std::string, 2>{"aaa", "bb"}));
+		}
+
+		SUBCASE("push_back/emplace_back with throwing dtor") {
+			flex_array<throwing_dtor, Ext::value, dynamic_extent> f;
+			f.push_back(throwing_dtor{});
+			f.emplace_back();
+			REQUIRE_EQ(f.size(), 2);
 		}
 
 		SUBCASE("emplace_back with throwing ctor") {
