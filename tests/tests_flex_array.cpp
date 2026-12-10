@@ -15,7 +15,9 @@
 #include <ranges>
 #include <span>
 #include <stdexcept>
+#include <string>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace dice::template_library {
@@ -70,6 +72,94 @@ namespace {
 	};
 
 	struct uncomparable {};
+
+	// constructor throws if x is negative
+	struct throwing_ctor {
+		int value = 0;
+
+		throwing_ctor() = default;
+
+		explicit throwing_ctor(int const x) : value{x} {
+			if (x < 0) {
+				throw std::invalid_argument{"x must not be negative"};
+			}
+		}
+	};
+
+	// `alive` is the number of objects that are alive
+	// the copy ctor throws if `copies` reaches `throw_on_copy`
+	struct throwing_copy {
+		static inline int alive = 0;
+		static inline int copies = 0;
+		static inline int throw_on_copy = 0;
+
+		int value;
+
+		explicit throwing_copy(int const x) noexcept : value{x} {
+			++alive;
+		}
+
+		throwing_copy(throwing_copy const &other) : value{other.value} {
+			if (++copies == throw_on_copy) {
+				throw std::runtime_error{"copy failed"};
+			}
+			++alive;
+		}
+
+		throwing_copy(throwing_copy &&other) noexcept : value{other.value} {
+			++alive;
+		}
+
+		~throwing_copy() {
+			--alive;
+		}
+	};
+
+	// can be constructed, but not assigned
+	struct const_member {
+		int const value = 0;
+
+		const_member() = default;
+
+		explicit const_member(int const x) : value{x} {
+		}
+	};
+
+	// destructor is not noexcept
+	struct throwing_dtor {
+		int value = 0;
+
+		~throwing_dtor() noexcept(false) {
+		}
+	};
+
+	template<typename F, typename ...Args>
+	concept can_emplace_back = requires (F f, Args &&...args) {
+		f.emplace_back(std::forward<Args>(args)...);
+	};
+
+	template<typename F>
+	concept can_push_pop_back = requires (F f, typename F::value_type const &value) {
+		f.push_back(value);
+		f.push_back(typename F::value_type{});
+		f.pop_back();
+	};
+
+	static_assert(!can_push_pop_back<flex_array<int, 5>>);
+	static_assert(!can_push_pop_back<flex_array<int, 0>>);
+	static_assert(!can_emplace_back<flex_array<int, 5>, int>);
+	static_assert(can_push_pop_back<flex_array<int, dynamic_extent, 5>>);
+	static_assert(can_push_pop_back<flex_array<int, dynamic_extent, 0>>);
+	static_assert(can_push_pop_back<flex_array<int, dynamic_extent>>);
+	static_assert(can_emplace_back<flex_array<std::string, dynamic_extent, 5>, size_t, char>);
+	// a functional cast would reinterpret the pointer, but a construction does not
+	static_assert(!can_emplace_back<flex_array<uintptr_t, dynamic_extent, 5>, int *>);
+	static_assert(!can_emplace_back<flex_array<uintptr_t, dynamic_extent>, int *>);
+	// the limited mode assigns, the growable modes only construct
+	static_assert(!can_emplace_back<flex_array<const_member, dynamic_extent, 5>, int>);
+	static_assert(can_emplace_back<flex_array<const_member, dynamic_extent>, int>);
+	static_assert(can_emplace_back<flex_array<throwing_dtor, dynamic_extent, 5>>);
+	static_assert(can_emplace_back<flex_array<throwing_dtor, dynamic_extent>>);
 
 	template<typename T, size_t n>
 	constexpr bool check_static_size_layout() {
@@ -208,6 +298,22 @@ TEST_SUITE("flex_array") {
 			REQUIRE(std::ranges::equal(f2, std::array{1, 2, 3, 4, 5}));
 		}
 
+		SUBCASE("front/back") {
+			flex_array<int, 5> f{1, 2, 3, 4, 5};
+			REQUIRE_EQ(f.front(), 1);
+			REQUIRE_EQ(f.back(), 5);
+
+			f.front() = 6;
+			f.back() = 7;
+			REQUIRE(std::ranges::equal(f, std::array{6, 2, 3, 4, 7}));
+
+			auto const &cf = f;
+			static_assert(std::same_as<decltype(cf.front()), int const &>);
+			static_assert(std::same_as<decltype(cf.back()), int const &>);
+			REQUIRE_EQ(&cf.front(), f.data());
+			REQUIRE_EQ(&cf.back(), f.data() + 4);
+		}
+
 		SUBCASE("cmp") {
 			flex_array<int, 5> f{1, 2, 3, 4, 5};
 			flex_array<int, 5> f2{6, 7, 8, 9, 10};
@@ -252,6 +358,72 @@ TEST_SUITE("flex_array") {
 
 			std::array<int, 2> ref{1, 2};
 			REQUIRE_THROWS_AS((flex_array<int, dynamic_extent, 1>(ref.begin(), ref.end())), std::length_error);
+		}
+
+		SUBCASE("push_back/emplace_back/pop_back") {
+			flex_array<int, dynamic_extent, 5> f;
+			f.push_back(1);
+			int const two = 2;
+			f.push_back(two);
+			int &three = f.emplace_back(3);
+			REQUIRE_EQ(&three, &f.back());
+			check_contents(f, 3);
+			REQUIRE_EQ(f.front(), 1);
+			REQUIRE_EQ(f.back(), 3);
+
+			f.pop_back();
+			check_contents(f, 2);
+
+			f.push_back(3);
+			f.push_back(4);
+			f.push_back(5);
+			check_contents(f, 5);
+
+			// full, nothing must change
+			int const six = 6;
+			REQUIRE_THROWS_WITH_AS(f.push_back(six), "flex_array::push_back: maximum size exceeded", std::length_error);
+			REQUIRE_THROWS_WITH_AS(f.push_back(6), "flex_array::push_back: maximum size exceeded", std::length_error);
+			REQUIRE_THROWS_WITH_AS(f.emplace_back(6), "flex_array::emplace_back: maximum size exceeded", std::length_error);
+			check_contents(f, 5);
+
+			while (!f.empty()) {
+				f.pop_back();
+			}
+			check_contents(f, 0);
+		}
+
+		SUBCASE("emplace_back with multiple args") {
+			flex_array<std::string, dynamic_extent, 2> f;
+			REQUIRE(f.emplace_back(3, 'a') == "aaa");
+			f.push_back("bb");
+			REQUIRE(std::ranges::equal(f, std::array<std::string, 2>{"aaa", "bb"}));
+			REQUIRE_THROWS_AS(f.emplace_back(1, 'c'), std::length_error);
+			REQUIRE_EQ(f.size(), 2);
+		}
+
+		SUBCASE("emplace_back with throwing ctor") {
+			flex_array<throwing_ctor, dynamic_extent, 3> f;
+			f.emplace_back(1);
+			REQUIRE_THROWS_AS(f.emplace_back(-1), std::invalid_argument);
+			REQUIRE_EQ(f.size(), 1);
+			REQUIRE_EQ(f.back().value, 1);
+		}
+
+		SUBCASE("push_back/emplace_back with throwing dtor") {
+			flex_array<throwing_dtor, dynamic_extent, 3> f;
+			f.push_back(throwing_dtor{});
+			f.emplace_back();
+			REQUIRE_EQ(f.size(), 2);
+		}
+
+		SUBCASE("constexpr push_back/emplace_back/pop_back") {
+			static_assert([] {
+				flex_array<int, dynamic_extent, 3> f;
+				f.push_back(1);
+				f.emplace_back(2);
+				f.pop_back();
+				return f.size() == 1 && f.front() == 1 && f.back() == 1;
+			}());
 		}
 
 		SUBCASE("swap") {
@@ -315,6 +487,98 @@ TEST_SUITE("flex_array") {
 			farray f{1, 2, 3, 4, 5, 6};
 			std::array<int, 6> ref{1, 2, 3, 4, 5, 6};
 			REQUIRE(std::ranges::equal(f, ref));
+		}
+
+		SUBCASE("push_back/emplace_back/pop_back") {
+			farray f;
+			for (int ix = 1; ix <= 5; ++ix) {
+				f.push_back(ix);
+			}
+			check_contents(f, 5);
+
+			// grows beyond the inline buffer in sbo_dynamic_size mode
+			int &six = f.emplace_back(6);
+			REQUIRE_EQ(&six, &f.back());
+			check_contents(f, 6);
+			REQUIRE_EQ(f.front(), 1);
+			REQUIRE_EQ(f.back(), 6);
+
+			f.pop_back();
+			check_contents(f, 5);
+
+			while (!f.empty()) {
+				f.pop_back();
+			}
+			check_contents(f, 0);
+		}
+
+		SUBCASE("push_back/emplace_back of own elements") {
+			// each argument is an element of the flex_array itself
+			// some of the calls move all elements to a larger buffer
+			farray f{1, 2, 3, 4, 5};
+			for (int ix = 0; ix < 20; ++ix) {
+				f.push_back(f.front());
+				REQUIRE_EQ(f.back(), 1);
+			}
+
+			farray g{1, 2, 3, 4, 5};
+			for (int ix = 0; ix < 20; ++ix) {
+				g.emplace_back(g.front());
+				REQUIRE_EQ(g.back(), 1);
+			}
+
+			// each call moves the last element to the new end
+			std::string const value(40, 'a');
+			flex_array<std::string, Ext::value, dynamic_extent> s{value};
+			for (int ix = 0; ix < 20; ++ix) {
+				s.push_back(std::move(s.back()));
+				REQUIRE_EQ(s.back(), value);
+			}
+		}
+
+		SUBCASE("emplace_back with multiple args") {
+			flex_array<std::string, Ext::value, dynamic_extent> f;
+			REQUIRE(f.emplace_back(3, 'a') == "aaa");
+			f.push_back("bb");
+			REQUIRE(std::ranges::equal(f, std::array<std::string, 2>{"aaa", "bb"}));
+		}
+
+		SUBCASE("push_back/emplace_back with throwing dtor") {
+			flex_array<throwing_dtor, Ext::value, dynamic_extent> f;
+			f.push_back(throwing_dtor{});
+			f.emplace_back();
+			REQUIRE_EQ(f.size(), 2);
+		}
+
+		SUBCASE("emplace_back with throwing ctor") {
+			flex_array<throwing_ctor, Ext::value, dynamic_extent> f;
+			f.emplace_back(1);
+			REQUIRE_THROWS_AS(f.emplace_back(-1), std::invalid_argument);
+			REQUIRE_EQ(f.size(), 1);
+			REQUIRE_EQ(f.back().value, 1);
+		}
+
+		SUBCASE("iter ctor with throwing copy ctor") {
+			// the copy with the number `fail_at` throws
+			// each object that was constructed is destroyed exactly once
+			auto const check = [](int const size, int const fail_at) {
+				CAPTURE(size);
+				throwing_copy::alive = 0;
+				{
+					std::vector<throwing_copy> src;
+					for (int ix = 0; ix < size; ++ix) {
+						src.emplace_back(ix);
+					}
+
+					throwing_copy::copies = 0;
+					throwing_copy::throw_on_copy = fail_at;
+					REQUIRE_THROWS_AS((flex_array<throwing_copy, Ext::value, dynamic_extent>(src.begin(), src.end())), std::runtime_error);
+				}
+				REQUIRE_EQ(throwing_copy::alive, 0);
+			};
+
+			check(3, 2); // in the inline buffer of the sbo_dynamic_size mode
+			check(20, 16); // on the heap
 		}
 
 		SUBCASE("swap") {
@@ -475,6 +739,9 @@ TEST_SUITE("flex_array") {
 			REQUIRE(f.empty());
 			REQUIRE_THROWS_AS(f.resize(1), std::invalid_argument);
 			REQUIRE_THROWS_AS((F{1}), std::length_error);
+			REQUIRE_THROWS_AS(f.push_back(1), std::length_error);
+			REQUIRE_THROWS_AS(f.emplace_back(1), std::length_error);
+			REQUIRE(f.empty());
 
 			[[maybe_unused]] flex_array<uncomparable, dynamic_extent, 0> u; // checking if this compiles
 		}

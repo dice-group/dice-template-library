@@ -148,7 +148,9 @@ Works just like [`fmt::join`](https://fmt.dev/latest/api/#range-and-tuple-format
 
 ### `flex_array`
 A combination of `std::array`, `std::span` and a `vector` with small buffer optimization where the size is either
-statically known or a runtime variable depending on the `extent`/`max_extent` template parameters
+statically known or a runtime variable depending on the `extent`/`max_extent` template parameters.
+If the size is a runtime variable, elements can be added and removed with `push_back`, `emplace_back` and `pop_back`
+(like in `std::vector`). If there is a `max_extent`, `push_back` and `emplace_back` throw `std::length_error` when it is exceeded.
 
 ### `channel`
 A single-producer, single-consume queue. This can be used to communicate between threads in a more high level
