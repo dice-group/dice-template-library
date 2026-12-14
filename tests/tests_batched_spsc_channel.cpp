@@ -202,6 +202,26 @@ TEST_SUITE("batched_spsc_channel") {
         CHECK_EQ(received, 1);
     }
 
+    TEST_CASE("an element type that is complete only after the channel member") {
+        struct actor {
+            struct message;
+            dtl::batched_spsc_channel<message> inbox{4};
+            struct message {
+                int x;
+            };
+        };
+
+        actor act;
+        CHECK(act.inbox.push(actor::message{5}));
+        CHECK(act.inbox.close());
+
+        int sum = 0;
+        for (auto const &msg : act.inbox) {
+            sum += msg.x;
+        }
+        CHECK_EQ(sum, 5);
+    }
+
     TEST_CASE("bool compiles") {
         dtl::batched_spsc_channel<bool> chan;
         chan.push(true);

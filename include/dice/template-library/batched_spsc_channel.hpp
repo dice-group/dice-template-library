@@ -102,6 +102,8 @@ namespace dice::template_library {
          * @param batch_size number of elements that the producer collects before the consumer receives them
          */
         explicit batched_spsc_channel(size_t batch_size) {
+            static_assert(std::is_move_constructible_v<T> || std::is_copy_constructible_v<T>,
+                          "T must be move constructible or copy constructible");
             assert(batch_size > 0);
             for (auto &buf : bufs_) {
                 buf.reserve(batch_size);
