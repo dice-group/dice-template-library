@@ -94,10 +94,13 @@ namespace dice::template_library {
         }
 
     public:
+        /// construct a channel with a batch size of 1024
+        batched_spsc_channel() : batched_spsc_channel(1024) {}
+
         /**
          * @param batch_size number of elements that the producer collects before the consumer receives them
          */
-        explicit batched_spsc_channel(size_t batch_size = 1024) {
+        explicit batched_spsc_channel(size_t batch_size) {
             assert(batch_size > 0);
             for (auto &buf : bufs_) {
                 buf.reserve(batch_size);
