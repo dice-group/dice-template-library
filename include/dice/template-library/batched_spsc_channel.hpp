@@ -7,7 +7,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
-#include <new>
 #include <utility>
 #include <vector>
 
@@ -21,8 +20,6 @@ namespace dice::template_library {
      * @note the consumer only sees a batch when it is full, or after flush() or close(). This channel is optimized for throughput, NOT latency.
      * @warning close() and cancel() notify the other thread after they set the closed state, thus the other thread can see
      *      the closed state before they return. Do not destroy the channel before they return (e.g. join the other thread first).
-     * @warning the layout depends on std::hardware_destructive_interference_size, which can change with the compiler and its flags.
-     *      Thus, do not use this channel across the boundary of a shared library.
      */
     template<typename T>
     struct batched_spsc_channel {
@@ -35,20 +32,9 @@ namespace dice::template_library {
         static constexpr uint32_t full_flag = 0b100;   ///< the buffer in slot_ is a batch for the consumer
         static constexpr uint32_t closed_flag = 0b1000;///< the channel is closed
 
-        // The data of the producer and of the consumer are on different cache lines, if the size of a cache line is known.
-        // gcc warns that this size depends on the compiler flags, see the warning in the documentation of this class.
-#ifdef __cpp_lib_hardware_interference_size
-#if defined(__GNUC__) && !defined(__clang__)
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Winterference-size"
-#endif
-        static constexpr size_t cache_line = std::hardware_destructive_interference_size;
-#if defined(__GNUC__) && !defined(__clang__)
-#pragma GCC diagnostic pop
-#endif
-#else
-        static constexpr size_t cache_line = alignof(std::max_align_t);///< not known, thus only a default alignment
-#endif
+        // The data of the producer and of the consumer are on different cache lines.
+        // The value is a constant, because `std::hardware_destructive_interference_size` changes with the compiler and its flags.
+        static constexpr size_t cache_line = 128;
 
         struct alignas(cache_line) buffer : std::vector<T> {};
 
