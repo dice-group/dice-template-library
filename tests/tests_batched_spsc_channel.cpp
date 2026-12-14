@@ -98,6 +98,16 @@ TEST_SUITE("batched_spsc_channel") {
         CHECK(std::ranges::equal(chan, std::array{0, 1}));
     }
 
+    TEST_CASE("a closed flush destroys the dropped batch") {
+        auto const value = std::make_shared<int>(1);
+        dtl::batched_spsc_channel<std::shared_ptr<int>> chan{2};
+        chan.cancel();
+        CHECK(chan.push(value));
+        CHECK_FALSE(chan.push(value));// the flush in `push()` drops the full batch
+        CHECK_EQ(value.use_count(), 1);
+        CHECK(chan.begin() == chan.end());
+    }
+
     TEST_CASE("cancel by the consumer does not lose a successful push") {
         // batch size 1: every push is a flush, thus a flush runs concurrently with the cancel
         size_t lost_trials = 0;
