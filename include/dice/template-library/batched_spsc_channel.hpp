@@ -18,8 +18,8 @@ namespace dice::template_library {
      * The consumer receives the elements in FIFO order, there is one synchronization per batch.
      * Three buffers rotate between producer and consumer, thus there are no allocations after construction.
      *
-     * @note the consumer only sees a batch when it is full, or after flush() or close(). This channel is optimized for throughput, NOT latency.
-     * @warning close() and cancel() notify the other thread after they set the closed state, thus the other thread can see
+     * @note the consumer only sees a batch when it is full, or after `flush()` or `close()`. This channel is optimized for throughput, NOT latency.
+     * @warning `close()` and `cancel()` notify the other thread after they set the closed state, thus the other thread can see
      *      the closed state before they return. Do not destroy the channel before they return (e.g. join the other thread first).
      */
     template<typename T>
