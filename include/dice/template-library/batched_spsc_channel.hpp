@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -181,7 +182,7 @@ namespace dice::template_library {
          * @note a close is only detected at a flush
          */
         template<typename ...Args>
-        bool emplace(Args &&...args) {
+        bool emplace(Args &&...args) noexcept(std::is_nothrow_constructible_v<value_type, decltype(std::forward<Args>(args))...>) {
             if (push_closed_) [[unlikely]] {
                 return false;
             }
@@ -191,12 +192,12 @@ namespace dice::template_library {
         }
 
         /// @see emplace
-        bool push(value_type const &value) {
+        bool push(value_type const &value) noexcept(std::is_nothrow_copy_constructible_v<value_type>) {
             return emplace(value);
         }
 
         /// @see emplace
-        bool push(value_type &&value) {
+        bool push(value_type &&value) noexcept(std::is_nothrow_move_constructible_v<value_type>) {
             return emplace(std::move(value));
         }
 
