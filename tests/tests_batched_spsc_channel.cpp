@@ -107,6 +107,21 @@ TEST_SUITE("batched_spsc_channel") {
         CHECK_EQ(lost_trials, 0U);
     }
 
+    TEST_CASE("push stays false after a failed flush") {
+        dtl::batched_spsc_channel<int> chan{2};
+        chan.push(0);
+        chan.push(1);// the slot is free, thus the flush succeeds
+        chan.cancel();
+        chan.push(2);// the producer detects a close only at a flush
+        CHECK_FALSE(chan.push(3));// the flush fails
+        CHECK_FALSE(chan.push(4));
+
+        dtl::batched_spsc_channel<int> fresh{4};
+        fresh.cancel();
+        CHECK_FALSE(fresh.flush());
+        CHECK_FALSE(fresh.push(1));
+    }
+
     TEST_CASE("bool compiles") {
         dtl::batched_spsc_channel<bool> chan;
         chan.push(true);

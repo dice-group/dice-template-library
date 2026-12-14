@@ -50,6 +50,7 @@ namespace dice::template_library {
 
         // producer only
         alignas(cache_line) uint32_t push_buf_ = 0;         ///< buffer of the producer
+        bool push_closed_ = false;                          ///< a flush returned false
 
         // consumer only
         alignas(cache_line) uint32_t pop_buf_ = 1;          ///< buffer of the consumer
@@ -147,7 +148,8 @@ namespace dice::template_library {
         bool flush() noexcept {
             auto &buf = bufs_[push_buf_];
             if (buf.empty()) {
-                return !closed();
+                push_closed_ = closed();
+                return !push_closed_;
             }
 
             auto slot = wait_while(full_flag);
@@ -155,6 +157,7 @@ namespace dice::template_library {
             if ((slot & closed_flag) || !slot_.compare_exchange_strong(slot, push_buf_ | full_flag,
                                                                       std::memory_order_acq_rel, std::memory_order_acquire)) {
                 buf.clear();
+                push_closed_ = true;
                 return false;
             }
 
@@ -167,11 +170,14 @@ namespace dice::template_library {
          * Producer: emplace an element into the current batch, flushes if the batch is full.
          * If the batch is full, this call blocks like `flush()`.
          *
-         * @return false if the flush failed because the channel is closed
+         * @return false if this or an earlier flush failed because the channel is closed
          * @note a close is only detected at a flush
          */
         template<typename ...Args>
         bool emplace(Args &&...args) {
+            if (push_closed_) [[unlikely]] {
+                return false;
+            }
             auto &buf = bufs_[push_buf_];
             buf.emplace_back(std::forward<Args>(args)...);
             return buf.size() < buf.capacity() || flush();
