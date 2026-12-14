@@ -113,7 +113,9 @@ namespace dice::template_library {
 
         /**
          * Producer: flush, then close the channel.
+         * If the batch is not empty, this call blocks while the consumer did not yet take the previous batch, like `flush()`.
          * The consumer can still receive the elements that are already flushed.
+         * A consumer that stops early calls `cancel()` instead.
          */
         void close() noexcept {
             flush();
@@ -163,6 +165,7 @@ namespace dice::template_library {
 
         /**
          * Producer: emplace an element into the current batch, flushes if the batch is full.
+         * If the batch is full, this call blocks like `flush()`.
          *
          * @return false if the flush failed because the channel is closed
          * @note a close is only detected at a flush

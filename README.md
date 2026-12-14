@@ -165,6 +165,9 @@ Like `channel`, but the producer collects the elements in a batch, and there is 
 The consumer sees a batch only when it is full, or after `flush()` or `close()`. Thus, this channel is optimized for
 throughput and not for latency. The producer detects a closed channel only at a flush.
 
+Only the producer calls `push()`, `emplace()`, `flush()` and `close()`. All four can block until the consumer takes
+the previous batch or calls `cancel()`. A consumer that stops early calls `cancel()`, not `close()`.
+
 ### `variant2`
 Like `std::variant` but specifically optimized for usage with two types/variants. 
 The internal representation is a `union` of the two types plus a 1 byte (3 state) discriminant.
