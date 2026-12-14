@@ -8,6 +8,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstddef>
+#include <memory>
 #include <ranges>
 #include <string>
 #include <thread>
@@ -58,6 +59,19 @@ TEST_SUITE("batched_spsc_channel") {
         chan.close();
         ++it;
         CHECK(it == chan.end());
+    }
+
+    TEST_CASE("move-only elements") {
+        dtl::batched_spsc_channel<std::pair<int, std::unique_ptr<int>>> chan{2};
+        CHECK(chan.push(std::pair{1, std::make_unique<int>(2)}));
+        CHECK(chan.emplace(3, std::make_unique<int>(4)));
+        chan.close();
+
+        int sum = 0;
+        for (auto const &[num, ptr] : chan) {
+            sum += num + *ptr;
+        }
+        CHECK_EQ(sum, 10);
     }
 
     TEST_CASE("cancel unblocks the producer") {
