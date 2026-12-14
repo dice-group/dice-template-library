@@ -122,6 +122,30 @@ TEST_SUITE("batched_spsc_channel") {
         CHECK_FALSE(fresh.push(1));
     }
 
+    TEST_CASE("close reports a dropped partial batch") {
+        dtl::batched_spsc_channel<int> chan{4};
+        for (int ix = 0; ix < 4; ++ix) {
+            CHECK(chan.push(ix));
+        }
+        auto it = chan.begin();// the consumer takes the first batch
+        chan.cancel();
+        CHECK(chan.push(4));// a partial batch does not detect the cancel
+        CHECK_FALSE(chan.close());
+
+        int received = 0;
+        for (; it != chan.end(); ++it) {
+            CHECK_EQ(*it, received++);
+        }
+        CHECK_EQ(received, 4);
+    }
+
+    TEST_CASE("close reports a delivered partial batch") {
+        dtl::batched_spsc_channel<int> chan{4};
+        CHECK(chan.push(0));
+        CHECK(chan.close());
+        CHECK_FALSE(chan.close());// the channel is already closed
+    }
+
     TEST_CASE("bool compiles") {
         dtl::batched_spsc_channel<bool> chan;
         chan.push(true);

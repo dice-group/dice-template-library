@@ -117,10 +117,13 @@ namespace dice::template_library {
          * If the batch is not empty, this call blocks while the consumer did not yet take the previous batch, like `flush()`.
          * The consumer can still receive the elements that are already flushed.
          * A consumer that stops early calls `cancel()` instead.
+         *
+         * @return false if the channel was already closed. In that case, the producer drops the elements of the last batch.
          */
-        void close() noexcept {
-            flush();
+        bool close() noexcept {
+            bool const flushed = flush();
             cancel();
+            return flushed;
         }
 
         /**
