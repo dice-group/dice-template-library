@@ -210,6 +210,9 @@ namespace dice::template_library {
 
         public:
             explicit iterator(batched_spsc_channel *chan) noexcept : chan_{chan} {
+                if (chan_->pop_pos_ < chan_->bufs_[chan_->pop_buf_].size()) {
+                    ++chan_->pop_pos_;// an earlier iterator shows this element
+                }
                 chan_->fill();
             }
 
@@ -239,6 +242,12 @@ namespace dice::template_library {
         /**
          * Consumer: an iterator over all present and future elements of this channel
          * @note iterator == end() is true once the channel is closed and all flushed elements are consumed
+         * @note all iterators show the element at the position of the consumer. Like `begin()` of `channel`, `begin()`
+         *     and the constructor of `iterator` step over the element that an earlier iterator shows. Thus, after a
+         *     `break`, the next `begin()` starts at the next element. A check `begin() != end()` consumes the element
+         *     that it finds, and a loop over `std::views::take(n)` consumes up to `n + 1` elements.
+         * @note a reference to an element is valid until the consumer calls `++`, `begin()` or the constructor of
+         *     `iterator` again.
          */
         [[nodiscard]] iterator begin() noexcept {
             return iterator{this};

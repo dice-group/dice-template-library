@@ -9,7 +9,9 @@
 #include <chrono>
 #include <cstddef>
 #include <ranges>
+#include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 TEST_SUITE("batched_spsc_channel") {
@@ -144,6 +146,45 @@ TEST_SUITE("batched_spsc_channel") {
         CHECK(chan.push(0));
         CHECK(chan.close());
         CHECK_FALSE(chan.close());// the channel is already closed
+    }
+
+    TEST_CASE("begin after a break starts at the next element") {
+        dtl::batched_spsc_channel<std::string> chan{4};
+        for (int ix = 0; ix < 4; ++ix) {
+            CHECK(chan.push(std::to_string(ix)));
+        }
+        std::vector<std::string> seen;
+        auto take_until = [&](std::string const &stop) {
+            for (std::string &value : chan) {
+                seen.push_back(std::move(value));
+                if (seen.back() == stop) {
+                    break;
+                }
+            }
+        };
+        take_until("1");// an element in the middle of the batch
+        take_until("3");// the last element of the batch
+        CHECK(chan.push("4"));
+        CHECK(chan.close());
+        for (std::string &value : chan) {
+            seen.push_back(std::move(value));
+        }
+        CHECK(seen == std::vector<std::string>{"0", "1", "2", "3", "4"});
+    }
+
+    TEST_CASE("the iterator constructor after a break starts at the next element") {
+        using chan_t = dtl::batched_spsc_channel<std::string>;
+        chan_t chan{4};
+        CHECK(chan.push("0"));
+        CHECK(chan.push("1"));
+        CHECK(chan.close());
+        for (std::string &value : chan) {
+            std::string const taken = std::move(value);
+            break;
+        }
+        chan_t::iterator it{&chan};
+        REQUIRE(it != chan.end());
+        CHECK_EQ(*it, "1");
     }
 
     TEST_CASE("bool compiles") {
