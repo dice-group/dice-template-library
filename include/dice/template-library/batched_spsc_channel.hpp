@@ -45,8 +45,6 @@ namespace dice::template_library {
 
     private:
         // only one thread uses a buffer at a time.
-        // Keep this first: with the buffers after slot_, the fields of the producer and of the consumer are on
-        // adjacent cache lines, and the measured throughput is much lower.
         std::array<buffer, 3> bufs_;
 
         // producer only
