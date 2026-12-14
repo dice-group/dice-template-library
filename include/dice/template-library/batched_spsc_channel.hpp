@@ -82,10 +82,9 @@ namespace dice::template_library {
             return slot;
         }
 
-        /// exchange the buffer own with the buffer in slot_, and toggle full_flag
-        /// @param slot value of slot_, the producer calls this only if slot is not full, the consumer only if it is full.
-        ///     The other thread does not change the index or full_flag in that state, thus one xor is sufficient
-        ///     and a concurrent closed_flag stays intact.
+        /// consumer: exchange the buffer `own` with the full buffer in `slot_`, and clear `full_flag`
+        /// @param slot value of `slot_`, with `full_flag` set. In this state, the producer does not change the index or `full_flag`.
+        ///     Thus, one xor is sufficient, and a concurrent `closed_flag` stays intact.
         void exchange(uint32_t &own, uint32_t slot) noexcept {
             slot_.fetch_xor(((slot ^ own) & index_mask) | full_flag, std::memory_order_acq_rel);
             own = slot & index_mask;
@@ -163,13 +162,16 @@ namespace dice::template_library {
                 return !closed();
             }
 
-            auto const slot = wait_while(full_flag);
-            if (slot & closed_flag) {
+            auto slot = wait_while(full_flag);
+            // CAS, because the consumer can set `closed_flag` after `wait_while()`
+            if ((slot & closed_flag) || !slot_.compare_exchange_strong(slot, push_buf_ | full_flag,
+                                                                      std::memory_order_acq_rel, std::memory_order_acquire)) {
                 buf.clear();
                 return false;
             }
 
-            exchange(push_buf_, slot);
+            push_buf_ = slot & index_mask;
+            slot_.notify_one();
             return true;
         }
 
