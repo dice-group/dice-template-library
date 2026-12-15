@@ -55,7 +55,8 @@ namespace dice::template_library {
 
         // consumer only
         alignas(cache_line) uint32_t pop_buf_ = 1;          ///< buffer of the consumer
-        size_t pop_pos_ = 0;                                ///< next element in the buffer of the consumer
+        typename buffer::iterator pop_cur_{};               ///< next element in the buffer of the consumer
+        typename buffer::iterator pop_end_{};               ///< end of the buffer of the consumer
 
         // communication between producer and consumer
         alignas(cache_line) std::atomic<uint32_t> slot_ = 2;///< index of the buffer in transit, plus flags
@@ -81,17 +82,18 @@ namespace dice::template_library {
 
         /// consumer: if the buffer is exhausted, exchange it for the next batch (stays empty if closed)
         void fill() noexcept {
-            auto &buf = bufs_[pop_buf_];
-            if (pop_pos_ < buf.size()) {
+            if (pop_cur_ != pop_end_) {
                 return;
             }
 
-            buf.clear();
-            pop_pos_ = 0;
-
+            bufs_[pop_buf_].clear();
             if (auto const slot = wait_while(0); slot & full_flag) {
                 exchange(pop_buf_, slot);
             }
+
+            auto &buf = bufs_[pop_buf_];
+            pop_cur_ = buf.begin();
+            pop_end_ = buf.end();
         }
 
     public:
@@ -215,14 +217,15 @@ namespace dice::template_library {
 
         public:
             explicit iterator(batched_spsc_channel *chan) noexcept : chan_{chan} {
-                if (chan_->pop_pos_ < chan_->bufs_[chan_->pop_buf_].size()) {
-                    ++chan_->pop_pos_;// an earlier iterator shows this element
+                if (chan_->pop_cur_ != chan_->pop_end_) {
+                    ++chan_->pop_cur_;// an earlier iterator shows this element
                 }
                 chan_->fill();
             }
 
             reference operator*() const noexcept {
-                return chan_->bufs_[chan_->pop_buf_][chan_->pop_pos_];
+                assert(chan_->pop_cur_ != chan_->pop_end_);
+                return *chan_->pop_cur_;
             }
 
             pointer operator->() const noexcept {
@@ -230,8 +233,10 @@ namespace dice::template_library {
             }
 
             iterator &operator++() noexcept {
-                ++chan_->pop_pos_;
-                chan_->fill();
+                // a new iterator in the loop body, or an inner loop, can move the position to the end
+                if (chan_->pop_cur_ == chan_->pop_end_ || ++chan_->pop_cur_ == chan_->pop_end_) {
+                    chan_->fill();
+                }
                 return *this;
             }
 
@@ -240,7 +245,7 @@ namespace dice::template_library {
             }
 
             bool operator==(sentinel) const noexcept {
-                return chan_->pop_pos_ == chan_->bufs_[chan_->pop_buf_].size();
+                return chan_->pop_cur_ == chan_->pop_end_;
             }
         };
 

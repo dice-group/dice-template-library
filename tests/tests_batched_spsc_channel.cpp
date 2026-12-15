@@ -187,6 +187,21 @@ TEST_SUITE("batched_spsc_channel") {
         CHECK_EQ(*it, "1");
     }
 
+    TEST_CASE("begin in the loop body at the last element") {
+        dtl::batched_spsc_channel<int> chan{4};
+        CHECK(chan.push(7));
+        CHECK(chan.close());
+        int received = 0;
+        for (int const value : chan) {
+            CHECK_EQ(value, 7);
+            CHECK(chan.begin() == chan.end());// steps over 7, and the channel is closed
+            if (++received > 1) {
+                break;
+            }
+        }
+        CHECK_EQ(received, 1);
+    }
+
     TEST_CASE("bool compiles") {
         dtl::batched_spsc_channel<bool> chan;
         chan.push(true);
