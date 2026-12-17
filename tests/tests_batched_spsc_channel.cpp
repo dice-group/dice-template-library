@@ -123,17 +123,36 @@ TEST_SUITE("batched_spsc_channel") {
         CHECK(std::ranges::equal(rx, std::array{first}));
     }
 
-    TEST_CASE("move assignment releases the old endpoints") {
-        auto [tx, rx] = dtl::make_batched_spsc_channel<int>();
+    TEST_CASE("sender move assignment closes the old channel and publishes its partial batch") {
+        auto [tx, rx] = dtl::make_batched_spsc_channel<int>(2);
         auto [other_tx, other_rx] = dtl::make_batched_spsc_channel<int>();
-        CHECK(tx.push(1));
+        REQUIRE(tx.push(1));
+
         tx = std::move(other_tx);
+
+        // Check for closure before iteration. The old receiver still owns the state.
+        REQUIRE(rx.closed());
         CHECK(std::ranges::equal(rx, std::array{1}));
-        CHECK(tx.push(2));
-        other_rx = std::move(rx);
-        CHECK(tx.closed());
+        REQUIRE(tx.push(2));
+        REQUIRE(tx.close());
+        REQUIRE(other_rx.closed());
+        CHECK(std::ranges::equal(other_rx, std::array{2}));
+    }
+
+    TEST_CASE("receiver move assignment closes the old channel while its sender is alive") {
+        auto [tx, rx] = dtl::make_batched_spsc_channel<int>(2);
+        auto [other_tx, other_rx] = dtl::make_batched_spsc_channel<int>();
+        REQUIRE(tx.push(1));
+
+        rx = std::move(other_rx);
+
+        // The old sender still owns the state. A shared pointer assignment alone leaves the channel open.
+        REQUIRE(tx.closed());
         CHECK_FALSE(tx.flush());
-        CHECK(other_rx.begin() == other_rx.end());
+        REQUIRE(other_tx.push(2));
+        REQUIRE(other_tx.close());
+        REQUIRE(rx.closed());
+        CHECK(std::ranges::equal(rx, std::array{2}));
     }
 
     TEST_CASE("the receiver destructor releases a producer that needs the slot") {
