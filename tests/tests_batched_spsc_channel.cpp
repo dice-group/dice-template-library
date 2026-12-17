@@ -191,12 +191,20 @@ TEST_SUITE("batched_spsc_channel") {
         auto [tx, rx] = dtl::make_batched_spsc_channel<int>(2);
         auto [other_tx, other_rx] = dtl::make_batched_spsc_channel<int>();
         REQUIRE(tx.push(1));
+        REQUIRE(tx.push(2));
+        REQUIRE(tx.push(3));
 
-        tx = std::move(other_tx);
+        // The slot holds the first batch. The assignment must not wait for the consumer.
+        auto assignment = std::async(std::launch::async, [&] { tx = std::move(other_tx); });
+        if (assignment.wait_for(std::chrono::seconds{5}) == std::future_status::timeout) {
+            rx.close(); // Release the sender if the assignment waits for the slot.
+            FAIL("Sender move assignment did not finish with a full slot.");
+        }
+        assignment.get();
 
         // Check for closure before iteration. The old receiver still owns the state.
         REQUIRE(rx.closed());
-        CHECK(std::ranges::equal(rx, std::array{1}));
+        CHECK(std::ranges::equal(rx, std::array{1, 2, 3}));
         REQUIRE(tx.push(2));
         REQUIRE(tx.close());
         REQUIRE(other_rx.closed());
