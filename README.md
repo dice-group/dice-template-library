@@ -195,7 +195,8 @@ All iterators share the position of the consumer. Both `begin()` and the constru
 After a `break`, the next `begin()` starts at the next element.
 A check such as `rx.begin() != rx.end()` consumes the element that it finds.
 A loop over `std::views::take(n)` consumes up to `n + 1` elements.
-A reference to an element stays valid until the next call to `++`, `begin()` or the constructor of `iterator`.
+A reference to an element stays valid until the consumer advances, assigns to the receiver or destroys the receiver.
+An iterator stays valid until the consumer assigns to the receiver or destroys the receiver.
 
 ### `variant2`
 Like `std::variant` but specifically optimized for usage with two types/variants. 
