@@ -104,6 +104,52 @@ TEST_SUITE("batched_spsc_channel") {
         CHECK(consumer.get());
     }
 
+    TEST_CASE("the sender destructor preserves the order of both batches at the end of the channel") {
+        size_t errors = 0;
+        for (int trial = 0; trial < 1000; ++trial) {
+            // The receiver can take the previous batch while the destructor publishes the last batch.
+            auto [tx, rx] = dtl::make_batched_spsc_channel<int>(2);
+            std::jthread const producer{[tx = std::move(tx)]() mutable {
+                for (int ix = 0; ix < 21; ++ix) {
+                    tx.push(ix);
+                }
+            }};
+            int received = 0;
+            for (int const value : rx) {
+                errors += value != received++;
+            }
+            errors += received != 21;
+        }
+        CHECK_EQ(errors, 0U);
+    }
+
+    TEST_CASE("the sender destructor cannot publish a partial batch after the receiver closes the channel") {
+        size_t errors = 0;
+        for (int trial = 0; trial < 1000; ++trial) {
+            // The producer waits for the receiver to close the channel before it destroys the sender.
+            auto [tx, rx] = dtl::make_batched_spsc_channel<int>(4);
+            std::jthread producer{[tx = std::move(tx)]() mutable {
+                for (int ix = 0; ix < 5; ++ix) {
+                    tx.push(ix);
+                }
+                while (!tx.closed()) {
+                    std::this_thread::yield();
+                }
+            }};
+            int received = 0;
+            for (int const value : rx) {
+                errors += value != received;
+                if (received++ == trial % 4) {
+                    rx.close();
+                }
+            }
+            producer.join();
+            errors += rx.begin() != rx.end();
+            errors += received != 4;
+        }
+        CHECK_EQ(errors, 0U);
+    }
+
     TEST_CASE("the receiver outlives an empty sender") {
         auto rx = dtl::make_batched_spsc_channel<int>().second;
         CHECK(rx.closed());
