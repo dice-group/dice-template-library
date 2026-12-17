@@ -37,6 +37,7 @@ namespace dice::template_library {
             // Only the sender uses this buffer until it sets `final_flag`.
             alignas(cache_line) uint32_t push_buf = 0;
             bool push_closed = false;
+            size_t batch_size = 0;
 
             // All iterators of the receiver share one position, even after a move of the receiver.
             alignas(cache_line) uint32_t pop_buf = 1;
@@ -81,6 +82,7 @@ namespace dice::template_library {
         );
         assert(batch_size > 0);
         auto state = std::make_shared<detail::bspsc_state<T>>();
+        state->batch_size = batch_size;
         for (auto &buf : state->buffers) {
             buf.reserve(batch_size);
         }
@@ -191,7 +193,7 @@ namespace dice::template_library {
             }
             auto &buf = state.buffers[state.push_buf];
             buf.emplace_back(std::forward<Args>(args)...);
-            return buf.size() < buf.capacity() || flush();
+            return buf.size() < state.batch_size || flush();
         }
 
         /// Copy an element into the batch. See `emplace()` for the return value.

@@ -275,6 +275,15 @@ TEST_SUITE("batched_spsc_channel") {
         CHECK(std::ranges::equal(rx, std::vector{true, false}));
     }
 
+    TEST_CASE("bool keeps the batch size") {
+        // `std::vector<bool>` can reserve more elements than `batch_size`.
+        auto [tx, rx] = dtl::make_batched_spsc_channel<bool>(1);
+        CHECK(tx.push(true));
+        rx.close();
+        CHECK_FALSE(tx.push(false)); // the flush fails
+        CHECK(std::ranges::equal(rx, std::vector{true}));
+    }
+
     TEST_CASE("move-only elements") {
         auto [tx, rx] = dtl::make_batched_spsc_channel<std::pair<int, std::unique_ptr<int>>>(2);
         CHECK(tx.push(std::pair{1, std::make_unique<int>(2)}));
