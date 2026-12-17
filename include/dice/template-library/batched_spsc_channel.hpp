@@ -290,7 +290,12 @@ namespace dice::template_library {
             auto slot = slot_.load(std::memory_order_relaxed);
             while (!(slot & closed_flag)) {
                 // Retry if the receiver took the previous batch. Stop if it cancelled the channel.
-                if (slot_.compare_exchange_weak(slot, slot | closed_flag | final_flag, std::memory_order_release, std::memory_order_relaxed)) {
+                if (slot_.compare_exchange_weak(
+                        slot,
+                        slot | closed_flag | final_flag,
+                        std::memory_order_release,
+                        std::memory_order_relaxed
+                    )) {
                     slot_.notify_one();
                     return;
                 }
@@ -298,10 +303,10 @@ namespace dice::template_library {
             bufs_[push_buf_].clear();
         }
 
-        template<auto Shutdown>
+        template<auto shutdown>
         struct release_endpoint {
             void operator()(batched_spsc_channel *chan) const noexcept {
-                (chan->*Shutdown)();
+                (chan->*shutdown)();
                 // Delete the channel only after both endpoints finish their calls to `notify_one()`.
                 if (chan->released_.test_and_set(std::memory_order_acq_rel)) {
                     delete chan;
@@ -311,7 +316,8 @@ namespace dice::template_library {
 
     public:
         /// The producer uses this endpoint to send batches to the consumer.
-        class sender {
+        struct sender {
+        private:
             friend auto make_batched_spsc_channel<T>(size_t);
 
             std::unique_ptr<batched_spsc_channel, release_endpoint<&batched_spsc_channel::finish>> chan_;
@@ -348,7 +354,8 @@ namespace dice::template_library {
         };
 
         /// The consumer uses this endpoint as an input range.
-        class receiver {
+        struct receiver {
+        private:
             friend auto make_batched_spsc_channel<T>(size_t);
 
             std::unique_ptr<batched_spsc_channel, release_endpoint<&batched_spsc_channel::cancel>> chan_;
@@ -381,7 +388,7 @@ namespace dice::template_library {
     template<typename T>
     [[nodiscard]] auto make_batched_spsc_channel(size_t batch_size) {
         using channel = batched_spsc_channel<T>;
-        auto *chan = new channel{batch_size};
+        auto *const chan = new channel{batch_size};
         return std::pair{typename channel::sender{chan}, typename channel::receiver{chan}};
     }
 

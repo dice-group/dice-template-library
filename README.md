@@ -168,7 +168,7 @@ You can move either endpoint to a thread. You cannot copy an endpoint.
 ```cpp
 auto [tx, rx] = dice::template_library::make_batched_spsc_channel<int>(64);
 
-std::jthread producer{[](auto sender) { sender.push(42); }, std::move(tx)};
+std::jthread const producer{[](auto sender) { sender.push(42); }, std::move(tx)};
 
 for (int value : rx) {
     std::cout << value << '\n';

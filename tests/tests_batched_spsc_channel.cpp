@@ -22,29 +22,29 @@ TEST_SUITE("batched_spsc_channel") {
     static_assert(std::ranges::input_range<dtl::batched_spsc_channel<int>>);
 
     template<typename E>
-    concept can_push = requires (E &e) { e.push(1); };
+    concept CanPush = requires (E &e) { e.push(1); };
 
     template<typename E>
-    concept can_close = requires (E &e) { e.close(); };
+    concept CanClose = requires (E &e) { e.close(); };
 
     template<typename E>
-    concept can_cancel = requires (E &e) { e.cancel(); };
+    concept CanCancel = requires (E &e) { e.cancel(); };
 
-    using channel_type = dtl::batched_spsc_channel<int>;
-    using sender = channel_type::sender;
-    using receiver = channel_type::receiver;
+    using Channel = dtl::batched_spsc_channel<int>;
+    using Sender = Channel::sender;
+    using Receiver = Channel::receiver;
 
-    static_assert(!std::constructible_from<sender, channel_type *>);
-    static_assert(!std::constructible_from<receiver, channel_type *>);
-    static_assert(sizeof(sender) == sizeof(channel_type *));
-    static_assert(sizeof(receiver) == sizeof(channel_type *));
-    static_assert(std::movable<sender> && !std::copy_constructible<sender>);
-    static_assert(std::movable<receiver> && !std::copy_constructible<receiver>);
-    static_assert(can_push<sender> && can_close<sender> && !can_cancel<sender>);
-    static_assert(!can_push<receiver> && !can_close<receiver> && can_cancel<receiver>);
-    static_assert(!std::ranges::range<sender>);
-    static_assert(std::ranges::input_range<receiver>);
-    static_assert(noexcept(std::declval<sender &>().emplace(1)));
+    static_assert(!std::constructible_from<Sender, Channel *>);
+    static_assert(!std::constructible_from<Receiver, Channel *>);
+    static_assert(sizeof(Sender) == sizeof(Channel *));
+    static_assert(sizeof(Receiver) == sizeof(Channel *));
+    static_assert(std::movable<Sender> && !std::copy_constructible<Sender>);
+    static_assert(std::movable<Receiver> && !std::copy_constructible<Receiver>);
+    static_assert(CanPush<Sender> && CanClose<Sender> && !CanCancel<Sender>);
+    static_assert(!CanPush<Receiver> && !CanClose<Receiver> && CanCancel<Receiver>);
+    static_assert(!std::ranges::range<Sender>);
+    static_assert(std::ranges::input_range<Receiver>);
+    static_assert(noexcept(std::declval<Sender &>().emplace(1)));
     static_assert(!noexcept(std::declval<dtl::batched_spsc_channel<std::string>::sender &>().emplace("text")));
 
     TEST_CASE("the sender can flush and close the channel explicitly") {
@@ -69,7 +69,7 @@ TEST_SUITE("batched_spsc_channel") {
 
     TEST_CASE("the sender transfers full batches and a partial batch to the receiver") {
         auto [tx, rx] = dtl::make_batched_spsc_channel<std::unique_ptr<int>>(3);
-        std::jthread producer{[tx = std::move(tx)]() mutable {
+        std::jthread const producer{[tx = std::move(tx)]() mutable {
             for (int ix = 0; ix < 10; ++ix) {
                 CHECK(tx.push(std::make_unique<int>(ix)));
             }
@@ -109,8 +109,8 @@ TEST_SUITE("batched_spsc_channel") {
 
     TEST_CASE("the sender destructor respects a prior cancellation") {
         auto [tx, rx] = dtl::make_batched_spsc_channel<std::shared_ptr<int>>(2);
-        auto first = std::make_shared<int>(1);
-        auto last = std::make_shared<int>(2);
+        auto const first = std::make_shared<int>(1);
+        auto const last = std::make_shared<int>(2);
         {
             auto producer = std::move(tx);
             CHECK(producer.push(first));
@@ -138,7 +138,7 @@ TEST_SUITE("batched_spsc_channel") {
     TEST_CASE("the receiver destructor releases a producer that needs the slot") {
         auto [tx, rx] = dtl::make_batched_spsc_channel<int>(1);
         REQUIRE(tx.push(1));
-        std::jthread producer{[tx = std::move(tx)]() mutable {
+        std::jthread const producer{[tx = std::move(tx)]() mutable {
             CHECK_FALSE(tx.push(2));
             CHECK(tx.closed());
         }};
@@ -150,7 +150,7 @@ TEST_SUITE("batched_spsc_channel") {
         for (int trial = 0; trial < 100; ++trial) {
             auto [tx, rx] = dtl::make_batched_spsc_channel<std::shared_ptr<int>>(2);
             CHECK(tx.push(value));
-            std::jthread producer{[tx = std::move(tx)] {}};
+            std::jthread const producer{[tx = std::move(tx)] {}};
             auto consumer = std::move(rx);
         }
         CHECK_EQ(value.use_count(), 1);
