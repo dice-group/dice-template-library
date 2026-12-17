@@ -317,6 +317,8 @@ namespace dice::template_library {
          * After a `break`, the next call to `begin()` starts at the next element.
          * A check such as `begin() != end()` consumes the element that it finds.
          * A loop over `std::views::take(n)` consumes up to `n + 1` elements.
+         * The last increment can wait for element `n + 1` or the end of the channel.
+         * To stop after `n` elements, use a counter and `break`.
          * A reference to an element stays valid until the consumer advances, assigns to the receiver or destroys the receiver.
          * An iterator stays valid until the consumer assigns to the receiver or destroys the receiver.
          */
