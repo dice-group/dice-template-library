@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
+#include <stdexcept>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -50,6 +51,8 @@ namespace dice::template_library {
         // producer only
         alignas(cache_line) uint32_t push_buf_ = 0;         ///< buffer of the producer
         bool push_closed_ = false;                          ///< a flush returned false
+
+        bool split_ = false; ///< Only `split()` uses this flag, before the threads start.
 
         // consumer only
         alignas(cache_line) uint32_t pop_buf_ = 1;          ///< buffer of the consumer
@@ -265,6 +268,103 @@ namespace dice::template_library {
 
         [[nodiscard]] sentinel end() const noexcept {
             return std::default_sentinel;
+        }
+
+    private:
+        class endpoint {
+            friend struct batched_spsc_channel;
+
+            batched_spsc_channel *chan_;
+
+            explicit endpoint(batched_spsc_channel &chan) noexcept : chan_{&chan} {}
+
+        protected:
+            endpoint(endpoint &&other) noexcept : chan_{std::exchange(other.chan_, nullptr)} {}
+
+            endpoint &operator=(endpoint &&other) noexcept {
+                chan_ = std::exchange(other.chan_, nullptr);
+                return *this;
+            }
+
+            batched_spsc_channel &channel() const noexcept {
+                assert(chan_ != nullptr);
+                return *chan_;
+            }
+
+            [[nodiscard]] bool closed() const noexcept {
+                return channel().closed();
+            }
+        };
+
+    public:
+        /// The producer uses this endpoint to send batches to the consumer.
+        class sender : private endpoint {
+            using endpoint::endpoint;
+
+        public:
+            using value_type = T;
+            using endpoint::closed;
+
+            template<typename... Args>
+            bool emplace(Args &&...args) noexcept(std::is_nothrow_constructible_v<T, Args &&...>) {
+                return this->channel().emplace(std::forward<Args>(args)...);
+            }
+
+            bool push(T const &value) noexcept(std::is_nothrow_copy_constructible_v<T>) {
+                return this->channel().push(value);
+            }
+
+            bool push(T &&value) noexcept(std::is_nothrow_move_constructible_v<T>) {
+                return this->channel().push(std::move(value));
+            }
+
+            bool flush() noexcept {
+                return this->channel().flush();
+            }
+
+            bool close() noexcept {
+                return this->channel().close();
+            }
+        };
+
+        /// The consumer uses this endpoint as an input range.
+        class receiver : private endpoint {
+            using endpoint::endpoint;
+
+        public:
+            using value_type = T;
+            using iterator = batched_spsc_channel::iterator;
+            using sentinel = batched_spsc_channel::sentinel;
+            using endpoint::closed;
+
+            void cancel() noexcept {
+                this->channel().cancel();
+            }
+
+            [[nodiscard]] iterator begin() noexcept {
+                return this->channel().begin();
+            }
+
+            [[nodiscard]] sentinel end() const noexcept {
+                return this->channel().end();
+            }
+        };
+
+        /**
+         * Call `split()` once before you start the threads. Use only the endpoints after the split.
+         * Keep the channel alive until both threads finish. After a move, use only the destination endpoint.
+         *
+         * The endpoint destructors do not close the channel. Call `sender::close()` to flush the last batch.
+         * If the consumer stops early, call `receiver::cancel()` to release the producer.
+         *
+         * @return A sender and a receiver that each hold a pointer to this channel.
+         * @throws std::logic_error if you call `split()` more than once.
+         */
+        [[nodiscard]] std::pair<sender, receiver> split() & {
+            if (std::exchange(split_, true)) {
+                throw std::logic_error{"batched_spsc_channel::split: cannot split a channel twice"};
+            }
+            return {sender{*this}, receiver{*this}};
         }
     };
 
