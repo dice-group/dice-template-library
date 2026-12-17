@@ -19,6 +19,8 @@ namespace dice::template_library {
      * Three buffers rotate between producer and consumer, thus there are no allocations after construction.
      *
      * @note the consumer only sees a batch when it is full, or after flush() or close(). This channel is optimized for throughput, NOT latency.
+     * @warning close() and cancel() notify the other thread after they set the closed state, thus the other thread can see
+     *      the closed state before they return. Do not destroy the channel before they return (e.g. join the other thread first).
      * @warning the layout depends on std::hardware_destructive_interference_size, which can change with the compiler and its flags.
      *      Thus, do not use this channel across the boundary of a shared library.
      */
@@ -27,8 +29,6 @@ namespace dice::template_library {
         using value_type = T;
         using size_type = size_t;
         using difference_type = std::ptrdiff_t;
-        using reference = value_type &;
-        using pointer = T *;
 
     private:
         static constexpr uint32_t index_mask = 0b11;
@@ -52,6 +52,11 @@ namespace dice::template_library {
 
         struct alignas(cache_line) buffer : std::vector<T> {};
 
+    public:
+        using reference = buffer::reference;
+        using pointer = buffer::pointer;
+
+    private:
         // only one thread uses a buffer at a time.
         // Keep this first: with the buffers after slot_, the fields of the producer and of the consumer are on
         // adjacent cache lines, and the measured throughput is much lower.
@@ -196,8 +201,8 @@ namespace dice::template_library {
         struct iterator {
             using value_type = T;
             using difference_type = std::ptrdiff_t;
-            using reference = T &;
-            using pointer = T *;
+            using reference = buffer::reference;
+            using pointer = buffer::pointer;
             using iterator_category = std::input_iterator_tag;
 
         private:

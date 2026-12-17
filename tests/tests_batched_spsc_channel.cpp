@@ -9,6 +9,7 @@
 #include <chrono>
 #include <ranges>
 #include <thread>
+#include <vector>
 
 TEST_SUITE("batched_spsc_channel") {
     namespace dtl = dice::template_library;
@@ -78,5 +79,14 @@ TEST_SUITE("batched_spsc_channel") {
 
         // the batch that was flushed before the cancel is still there
         CHECK(std::ranges::equal(chan, std::array{0, 1}));
+    }
+
+    TEST_CASE("bool compiles") {
+        dtl::batched_spsc_channel<bool> chan;
+        chan.push(true);
+        chan.push(false);
+        chan.close();
+
+        CHECK(std::ranges::equal(chan, std::vector{true, false}));
     }
 }
