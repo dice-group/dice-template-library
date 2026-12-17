@@ -186,6 +186,8 @@ The last endpoint releases the channel and its three buffers.
   The sender detects a closed channel at the next flush.
 * The sender destructor closes the channel without a wait.
   The receiver can read the last partial batch unless the channel is already closed.
+  If an exception destroys the sender as the stack unwinds, the receiver sees a normal end of the range.
+  Catch the exception in the producer thread. Pass it to the consumer through a separate mechanism, such as a `std::promise` with `set_exception()`.
 * The receiver is an input range. Both `rx.close()` and the receiver destructor close the channel without a flush.
   They wake the sender if it waits for the receiver.
   If you exit the loop early, call `rx.close()` before you join the producer thread.
