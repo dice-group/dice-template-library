@@ -312,7 +312,7 @@ TEST_SUITE("batched_spsc_channel") {
         tx.push(0);
         tx.push(1); // the slot is free, thus the flush succeeds
         rx.close();
-        tx.push(2); // the producer detects a close only at a flush
+        tx.push(2); // The sender detects a closed channel only at a flush.
         CHECK_FALSE(tx.push(3)); // the flush fails
         CHECK_FALSE(tx.push(4));
 

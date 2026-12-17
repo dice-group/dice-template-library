@@ -90,7 +90,7 @@ namespace dice::template_library {
         return {bspsc_sender<T>{state}, bspsc_receiver<T>{std::move(state)}};
     }
 
-    /// The producer collects elements in a batch and sends each full batch to the receiver.
+    /// The sender collects elements in a batch and sends each full batch to the receiver.
     template<typename T>
     struct bspsc_sender {
         using value_type = T;
