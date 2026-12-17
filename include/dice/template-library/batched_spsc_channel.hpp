@@ -7,7 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
-#include <new>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -21,8 +21,6 @@ namespace dice::template_library {
      * @note the consumer only sees a batch when it is full, or after flush() or close(). This channel is optimized for throughput, NOT latency.
      * @warning close() and cancel() notify the other thread after they set the closed state, thus the other thread can see
      *      the closed state before they return. Do not destroy the channel before they return (e.g. join the other thread first).
-     * @warning the layout depends on std::hardware_destructive_interference_size, which can change with the compiler and its flags.
-     *      Thus, do not use this channel across the boundary of a shared library.
      */
     template<typename T>
     struct batched_spsc_channel {
@@ -35,20 +33,9 @@ namespace dice::template_library {
         static constexpr uint32_t full_flag = 0b100;   ///< the buffer in slot_ is a batch for the consumer
         static constexpr uint32_t closed_flag = 0b1000;///< the channel is closed
 
-        // The data of the producer and of the consumer are on different cache lines, if the size of a cache line is known.
-        // gcc warns that this size depends on the compiler flags, see the warning in the documentation of this class.
-#ifdef __cpp_lib_hardware_interference_size
-#if defined(__GNUC__) && !defined(__clang__)
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Winterference-size"
-#endif
-        static constexpr size_t cache_line = std::hardware_destructive_interference_size;
-#if defined(__GNUC__) && !defined(__clang__)
-#pragma GCC diagnostic pop
-#endif
-#else
-        static constexpr size_t cache_line = alignof(std::max_align_t);///< not known, thus only a default alignment
-#endif
+        // Hardcoded value for cacheline size.
+        // Using std::hardware_destructive_interference size in headers is discouraged because it changes with compiler flags and target arch.
+        static constexpr size_t cache_line = 64;
 
         struct alignas(cache_line) buffer : std::vector<T> {};
 
@@ -58,8 +45,6 @@ namespace dice::template_library {
 
     private:
         // only one thread uses a buffer at a time.
-        // Keep this first: with the buffers after slot_, the fields of the producer and of the consumer are on
-        // adjacent cache lines, and the measured throughput is much lower.
         std::array<buffer, 3> bufs_;
 
         // producer only
@@ -108,10 +93,18 @@ namespace dice::template_library {
         }
 
     public:
+        batched_spsc_channel() : batched_spsc_channel{1024} {
+        }
+
         /**
          * @param batch_size number of elements that the producer collects before the consumer receives them
          */
-        explicit batched_spsc_channel(size_t batch_size = 1024) {
+        explicit batched_spsc_channel(size_t batch_size) {
+            static_assert(
+                std::is_move_constructible_v<T> || std::is_copy_constructible_v<T>,
+                "T must be move constructible or copy constructible"
+            );
+
             assert(batch_size > 0);
             for (auto &buf : bufs_) {
                 buf.reserve(batch_size);
@@ -130,9 +123,10 @@ namespace dice::template_library {
          * Producer: flush, then close the channel.
          * The consumer can still receive the elements that are already flushed.
          */
-        void close() noexcept {
-            flush();
+        bool close() noexcept {
+            bool const flushed = flush();
             cancel();
+            return flushed;
         }
 
         /**
@@ -180,19 +174,19 @@ namespace dice::template_library {
          * @note a close is only detected at a flush
          */
         template<typename ...Args>
-        bool emplace(Args &&...args) {
+        bool emplace(Args &&...args) noexcept(std::is_nothrow_constructible_v<value_type, decltype(std::forward<Args>(args))...>) {
             auto &buf = bufs_[push_buf_];
             buf.emplace_back(std::forward<Args>(args)...);
             return buf.size() < buf.capacity() || flush();
         }
 
         /// @see emplace
-        bool push(value_type const &value) {
+        bool push(value_type const &value) noexcept(std::is_nothrow_copy_constructible_v<value_type>) {
             return emplace(value);
         }
 
         /// @see emplace
-        bool push(value_type &&value) {
+        bool push(value_type &&value) noexcept(std::is_nothrow_move_constructible_v<value_type>) {
             return emplace(std::move(value));
         }
 
