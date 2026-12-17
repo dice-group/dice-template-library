@@ -20,6 +20,7 @@ It contains:
 - `fmt_join`: A helper to join elements of a range with a separator for use with `std::format` alike [fmt::join](https://fmt.dev/latest/api/#range-and-tuple-formatting)
 - `channel`: A single producer, single consumer queue
 - `exchange_channel`: Like `channel`, but retains only the most recently sent value (unread values are overwritten)
+- `batched_spsc_channel`: Similar to `channel`, but transfers the elements in batches (optimized for throughput, not latency)
 - `variant2`: Like `std::variant` but optimized for exactly two types
 - `mutex`/`shared_mutex`: Rust inspired mutex interfaces that hold their data instead of living next to it
 - `static_string`: A string type that is smaller than `std::string` for use cases where you do not need to resize the string
@@ -158,6 +159,20 @@ fashion than a mutex+container would allow.
 Like `channel`, but only the most recently sent value is retained: pushing overwrites any unread value, so a slow
 consumer skips intermediate updates and only ever sees the latest state. Read it with `pop()` (blocking) or
 `try_pop()` (non-blocking), or iterate it as a range until it is `close()`d.
+
+### `batched_spsc_channel`
+Similar to `channel`, but the producer collects the elements in a batch, and there is only one synchronization per batch.
+The consumer sees a batch only when it is full, or after `flush()` or `close()`. Thus, this channel is optimized for
+throughput and not for latency. The producer detects a closed channel only at a flush.
+
+Only the producer calls `push()`, `emplace()`, `flush()` and `close()`. All four can block until the consumer takes
+the previous batch or calls `cancel()`. A consumer that stops early calls `cancel()`, not `close()`.
+
+All iterators show the element at the position of the consumer. Like `begin()` of `channel`, `begin()` and the
+constructor of `iterator` step over the element that an earlier iterator shows. Thus, after a `break`, the next
+`begin()` starts at the next element. A check `begin() != end()` consumes the element that it finds, and a loop over
+`std::views::take(n)` consumes up to `n + 1` elements. A reference to an element is valid until the consumer calls
+`++`, `begin()` or the constructor of `iterator` again.
 
 ### `variant2`
 Like `std::variant` but specifically optimized for usage with two types/variants. 

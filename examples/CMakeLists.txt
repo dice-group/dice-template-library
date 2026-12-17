@@ -85,6 +85,13 @@ target_link_libraries(example_exchange_channel
         dice-template-library::dice-template-library
 )
 
+add_executable(example_batched_spsc_channel
+        example_batched_spsc_channel.cpp)
+target_link_libraries(example_batched_spsc_channel
+        PRIVATE
+        dice-template-library::dice-template-library
+)
+
 add_executable(example_variant2
         example_variant2.cpp)
 target_link_libraries(example_variant2
