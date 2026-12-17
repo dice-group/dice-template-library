@@ -170,7 +170,7 @@ namespace dice::template_library {
         /**
          * Producer: emplace an element into the current batch, flushes if the batch is full.
          *
-         * @return false if the flush failed because the channel is closed
+         * @return false if this or an earlier flush failed because the channel is closed. The producer then drops the batch and this element.
          * @note a close is only detected at a flush
          */
         template<typename ...Args>
