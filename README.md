@@ -161,18 +161,41 @@ consumer skips intermediate updates and only ever sees the latest state. Read it
 `try_pop()` (non-blocking), or iterate it as a range until it is `close()`d.
 
 ### `batched_spsc_channel`
-Similar to `channel`, but the producer collects the elements in a batch, and there is only one synchronization per batch.
-The consumer sees a batch only when it is full, or after `flush()` or `close()`. Thus, this channel is optimized for
-throughput and not for latency. The producer detects a closed channel only at a flush.
+One producer sends elements to one consumer in FIFO order. The threads synchronize once per batch.
+The function `make_batched_spsc_channel<T>()` returns a `std::pair<bspsc_sender<T>, bspsc_receiver<T>>`.
+You can move either endpoint to a thread. You cannot copy an endpoint.
 
-Only the producer calls `push()`, `emplace()`, `flush()` and `close()`. All four can block until the consumer takes
-the previous batch or calls `cancel()`. A consumer that stops early calls `cancel()`, not `close()`.
+```cpp
+auto [tx, rx] = dice::template_library::make_batched_spsc_channel<int>(64);
 
-All iterators show the element at the position of the consumer. Like `begin()` of `channel`, `begin()` and the
-constructor of `iterator` step over the element that an earlier iterator shows. Thus, after a `break`, the next
-`begin()` starts at the next element. A check `begin() != end()` consumes the element that it finds, and a loop over
-`std::views::take(n)` consumes up to `n + 1` elements. A reference to an element is valid until the consumer calls
-`++`, `begin()` or the constructor of `iterator` again.
+std::jthread const producer{[](dice::template_library::bspsc_sender<int> sender) { sender.push(42); }, std::move(tx)};
+
+for (int value : rx) {
+    std::cout << value << '\n';
+}
+```
+
+The factory creates the channel with `std::make_shared`. Each endpoint holds a `std::shared_ptr` to the same channel.
+The threads exchange buffer indices. They do not copy the shared pointers when they transfer a batch.
+The last endpoint releases the channel and its three buffers.
+
+* The sender collects elements with `push()` or `emplace()` and sends each full batch.
+  Call `flush()` to send a partial batch. Call `tx.close()` to flush and close the channel.
+  All four calls can block until the receiver takes the previous batch or calls `rx.close()`.
+  The sender detects a closed channel at the next flush.
+* The sender destructor closes the channel without a wait.
+  The receiver can read the last partial batch unless the consumer already closed the channel.
+* The receiver is an input range. Both `rx.close()` and the receiver destructor close the channel without a flush.
+  They wake the sender if it waits for the receiver.
+  If you exit the loop early, call `rx.close()` before you join the producer thread.
+  The receiver can still read the batches that the sender sent before the receiver closed the channel.
+* Both endpoints provide `closed()`.
+
+All iterators share the position of the consumer. Both `begin()` and the constructor of `iterator` advance past the current element.
+After a `break`, the next `begin()` starts at the next element.
+A check such as `rx.begin() != rx.end()` consumes the element that it finds.
+A loop over `std::views::take(n)` consumes up to `n + 1` elements.
+A reference to an element stays valid until the next call to `++`, `begin()` or the constructor of `iterator`.
 
 ### `variant2`
 Like `std::variant` but specifically optimized for usage with two types/variants. 
