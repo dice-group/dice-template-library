@@ -64,7 +64,7 @@ TEST_SUITE("batched_spsc_channel") {
         CHECK(tx.push(3));
         CHECK(tx.close());
         CHECK(tx.closed());
-        CHECK(rx.closed());
+        REQUIRE(rx.closed());
         auto consumer = std::move(rx);
         CHECK(std::ranges::equal(consumer, std::array{2, 3}));
     }
@@ -152,7 +152,7 @@ TEST_SUITE("batched_spsc_channel") {
 
     TEST_CASE("the receiver outlives an empty sender") {
         auto rx = dtl::make_batched_spsc_channel<int>().second;
-        CHECK(rx.closed());
+        REQUIRE(rx.closed());
         CHECK(rx.begin() == rx.end());
     }
 
@@ -170,7 +170,7 @@ TEST_SUITE("batched_spsc_channel") {
             CHECK(producer.push(5));
             // The slot holds the second batch. The destructor must not wait for the consumer.
         }
-        CHECK(rx.closed());
+        REQUIRE(rx.closed());
         CHECK(std::ranges::equal(rx, std::array{2, 3, 4, 5}));
         CHECK(rx.begin() == rx.end());
     }
