@@ -185,7 +185,7 @@ The last endpoint releases the channel and its three buffers.
   All four calls can block until the receiver takes the previous batch or calls `rx.close()`.
   The sender detects a closed channel at the next flush.
 * The sender destructor closes the channel without a wait.
-  The receiver can read the last partial batch unless the consumer already closed the channel.
+  The receiver can read the last partial batch unless the channel is already closed.
 * The receiver is an input range. Both `rx.close()` and the receiver destructor close the channel without a flush.
   They wake the sender if it waits for the receiver.
   If you exit the loop early, call `rx.close()` before you join the producer thread.
