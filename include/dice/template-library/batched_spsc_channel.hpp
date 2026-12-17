@@ -20,7 +20,7 @@ namespace dice::template_library {
     template<typename T>
     struct bspsc_receiver;
 
-    namespace detail {
+    namespace detail_batched_spsc_channel {
 
         template<typename T>
         struct bspsc_state {
@@ -64,7 +64,7 @@ namespace dice::template_library {
             }
         };
 
-    } // namespace detail
+    } // namespace detail_batched_spsc_channel
 
     /**
      * Create a channel that transfers elements in batches from one producer to one consumer in FIFO order.
@@ -82,7 +82,7 @@ namespace dice::template_library {
             "T must be move constructible or copy constructible"
         );
         assert(batch_size > 0);
-        auto state = std::make_shared<detail::bspsc_state<T>>();
+        auto state = std::make_shared<detail_batched_spsc_channel::bspsc_state<T>>();
         state->batch_size = batch_size;
         for (auto &buf : state->buffers) {
             buf.reserve(batch_size);
@@ -98,7 +98,7 @@ namespace dice::template_library {
     private:
         friend std::pair<bspsc_sender<T>, bspsc_receiver<T>> make_batched_spsc_channel<T>(size_t);
 
-        using state_type = detail::bspsc_state<T>;
+        using state_type = detail_batched_spsc_channel::bspsc_state<T>;
         std::shared_ptr<state_type> state_;
 
         explicit bspsc_sender(std::shared_ptr<state_type> state) noexcept : state_{std::move(state)} {}
@@ -214,7 +214,7 @@ namespace dice::template_library {
     private:
         friend std::pair<bspsc_sender<T>, bspsc_receiver<T>> make_batched_spsc_channel<T>(size_t);
 
-        using state_type = detail::bspsc_state<T>;
+        using state_type = detail_batched_spsc_channel::bspsc_state<T>;
         std::shared_ptr<state_type> state_;
 
         explicit bspsc_receiver(std::shared_ptr<state_type> state) noexcept : state_{std::move(state)} {}

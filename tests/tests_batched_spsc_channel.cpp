@@ -26,7 +26,7 @@ TEST_SUITE("batched_spsc_channel") {
     template<typename E>
     concept can_cancel = requires (E &e) { e.cancel(); };
 
-    using state = dtl::detail::bspsc_state<int>;
+    using state = dtl::detail_batched_spsc_channel::bspsc_state<int>;
     using sender = dtl::bspsc_sender<int>;
     using receiver = dtl::bspsc_receiver<int>;
 
