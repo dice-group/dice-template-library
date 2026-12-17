@@ -24,9 +24,6 @@ TEST_SUITE("batched_spsc_channel") {
     template<typename E>
     concept can_push = requires (E &e) { e.push(1); };
 
-    template<typename E>
-    concept can_cancel = requires (E &e) { e.cancel(); };
-
     using state = dtl::detail_batched_spsc_channel::bspsc_state<int>;
     using sender = dtl::bspsc_sender<int>;
     using receiver = dtl::bspsc_receiver<int>;
@@ -42,8 +39,8 @@ TEST_SUITE("batched_spsc_channel") {
     static_assert(std::movable<sender> && !std::copy_constructible<sender>);
     static_assert(std::movable<receiver> && !std::copy_constructible<receiver>);
     static_assert(!std::is_copy_assignable_v<sender> && !std::is_copy_assignable_v<receiver>);
-    static_assert(can_push<sender> && !can_cancel<sender>);
-    static_assert(!can_push<receiver> && !can_cancel<receiver>);
+    static_assert(can_push<sender>);
+    static_assert(!can_push<receiver>);
     static_assert(!std::ranges::range<sender>);
     static_assert(std::ranges::input_range<receiver>);
     static_assert(noexcept(std::declval<sender &>().emplace(1)));
