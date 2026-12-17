@@ -47,23 +47,21 @@ namespace dice::template_library {
             [[nodiscard]] bool closed() const noexcept {
                 return (slot.load(std::memory_order_acquire) & closed_flag) != 0;
             }
-        };
 
-        template<typename T>
-        [[nodiscard]] uint32_t wait_for_slot(bspsc_state<T> const &state, uint32_t blocked) noexcept {
-            auto slot = state.slot.load(std::memory_order_acquire);
-            while ((slot & ~bspsc_state<T>::index_mask) == blocked) {
-                state.slot.wait(slot, std::memory_order_acquire);
-                slot = state.slot.load(std::memory_order_acquire);
+            [[nodiscard]] uint32_t wait_for_slot(uint32_t blocked) const noexcept {
+                auto value = slot.load(std::memory_order_acquire);
+                while ((value & ~index_mask) == blocked) {
+                    slot.wait(value, std::memory_order_acquire);
+                    value = slot.load(std::memory_order_acquire);
+                }
+                return value;
             }
-            return slot;
-        }
 
-        template<typename T>
-        void close_slot(bspsc_state<T> &state) noexcept {
-            state.slot.fetch_or(bspsc_state<T>::closed_flag, std::memory_order_release);
-            state.slot.notify_one();
-        }
+            void close_slot() noexcept {
+                slot.fetch_or(closed_flag, std::memory_order_release);
+                slot.notify_one();
+            }
+        };
 
     } // namespace detail
 
@@ -152,7 +150,7 @@ namespace dice::template_library {
                 return !state.push_closed;
             }
 
-            auto slot = detail::wait_for_slot(state, state_type::full_flag);
+            auto slot = state.wait_for_slot(state_type::full_flag);
             // The receiver can close the channel between the wait and the exchange.
             if ((slot & state_type::closed_flag)
                 || !state.slot.compare_exchange_strong(
@@ -177,7 +175,7 @@ namespace dice::template_library {
          */
         bool close() noexcept {
             bool const flushed = flush();
-            detail::close_slot(*state_);
+            state_->close_slot();
             return flushed;
         }
 
@@ -226,7 +224,7 @@ namespace dice::template_library {
 
             buf.clear();
             state.pop_pos = 0;
-            auto const slot = detail::wait_for_slot(state, 0);
+            auto const slot = state.wait_for_slot(0);
             if (slot & state_type::full_flag) {
                 // Exchange the indices and clear only `full_flag`. The sender can set the other flags at the same time.
                 auto const mask = ((slot ^ state.pop_buf) & state_type::index_mask) | state_type::full_flag;
@@ -266,7 +264,7 @@ namespace dice::template_library {
 
         /// Close the channel without a flush and wake the sender. The receiver can still read all batches that the sender sent.
         void close() noexcept {
-            detail::close_slot(*state_);
+            state_->close_slot();
         }
 
         struct iterator {
