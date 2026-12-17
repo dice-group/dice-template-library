@@ -294,6 +294,17 @@ TEST_SUITE("batched_spsc_channel") {
         CHECK(rx.begin() == rx.end());
     }
 
+    TEST_CASE("a flush of an empty batch keeps the channel open") {
+        auto [tx, rx] = dtl::make_batched_spsc_channel<int>();
+        REQUIRE(tx.flush());
+        CHECK_FALSE(rx.closed());
+        REQUIRE(tx.push(1));
+        REQUIRE(tx.flush());
+        REQUIRE(tx.close());
+        REQUIRE(rx.closed());
+        CHECK(std::ranges::equal(rx, std::array{1}));
+    }
+
     TEST_CASE("the receiver can close the channel to release the producer") {
         auto [tx, rx] = dtl::make_batched_spsc_channel<int>(2);
         std::atomic<bool> ready = false;
