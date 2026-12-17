@@ -164,6 +164,7 @@ consumer skips intermediate updates and only ever sees the latest state. Read it
 One producer sends elements to one consumer in FIFO order. The threads synchronize once per batch.
 The function `make_batched_spsc_channel<T>()` returns a `std::pair<bspsc_sender<T>, bspsc_receiver<T>>`.
 You can move either endpoint to a thread. You cannot copy an endpoint.
+After you move an endpoint, you can only destroy the source or assign another endpoint to it.
 
 ```cpp
 auto [tx, rx] = dice::template_library::make_batched_spsc_channel<int>(64);

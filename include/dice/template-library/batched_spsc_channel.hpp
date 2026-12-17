@@ -70,6 +70,7 @@ namespace dice::template_library {
      * Create a channel that transfers elements in batches from one producer to one consumer in FIFO order.
      * The endpoints share three buffers. They exchange buffer indices once per batch.
      * You can move each endpoint to a thread. You cannot copy an endpoint.
+     * After you move an endpoint, you can only destroy the source or assign another endpoint to it.
      *
      * @param batch_size Number of elements per batch. Use a value greater than zero.
      * @return The sender and the receiver that own the channel.
