@@ -242,6 +242,19 @@ TEST_SUITE("batched_spsc_channel") {
         auto consumer = std::move(rx);
     }
 
+    TEST_CASE("the receiver keeps the last batch alive after the sender destructor runs") {
+        auto const value = std::make_shared<int>(1);
+        {
+            auto [tx, rx] = dtl::make_batched_spsc_channel<std::shared_ptr<int>>(2);
+            {
+                auto source = std::move(tx);
+                REQUIRE(source.push(value));
+            }
+            CHECK_EQ(value.use_count(), 2);
+        }
+        CHECK_EQ(value.use_count(), 1);
+    }
+
     TEST_CASE("the last endpoint frees the elements after concurrent destruction") {
         auto const value = std::make_shared<int>(1);
         for (int trial = 0; trial < 100; ++trial) {
