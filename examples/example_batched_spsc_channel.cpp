@@ -7,7 +7,7 @@
 
 namespace dtl = dice::template_library;
 
-void produce(dtl::batched_spsc_channel<int>::sender tx) noexcept {
+void produce(dtl::Sender<int> tx) noexcept {
     for (int x = 0; x < 1000; ++x) {
         if (!tx.push(x)) {
             return;
