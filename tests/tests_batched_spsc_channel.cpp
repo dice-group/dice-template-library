@@ -7,8 +7,12 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cstddef>
+#include <memory>
 #include <ranges>
+#include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 TEST_SUITE("batched_spsc_channel") {
@@ -79,6 +83,31 @@ TEST_SUITE("batched_spsc_channel") {
 
         // the batch that was flushed before the cancel is still there
         CHECK(std::ranges::equal(chan, std::array{0, 1}));
+    }
+
+    TEST_CASE("cancel by the consumer does not lose a successful push") {
+        // batch size 1: every push is a flush, thus a flush runs concurrently with the cancel
+        size_t lost_trials = 0;
+        for (int trial = 0; trial < 5000; ++trial) {
+            dtl::batched_spsc_channel<int> chan{1};
+            size_t pushed = 0;
+            std::jthread producer{[&] {
+                while (chan.push(0)) {
+                    ++pushed;
+                }
+            }};
+
+            size_t received = 0;
+            for (int const value : chan) {
+                (void) value;
+                if (++received == 16) {
+                    chan.cancel();
+                }
+            }
+            producer.join();
+            lost_trials += pushed != received;
+        }
+        CHECK_EQ(lost_trials, 0U);
     }
 
     TEST_CASE("bool compiles") {

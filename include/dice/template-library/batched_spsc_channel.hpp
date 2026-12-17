@@ -18,8 +18,8 @@ namespace dice::template_library {
      * The consumer receives the elements in FIFO order, there is one synchronization per batch.
      * Three buffers rotate between producer and consumer, thus there are no allocations after construction.
      *
-     * @note the consumer only sees a batch when it is full, or after flush() or close(). This channel is optimized for throughput, NOT latency.
-     * @warning close() and cancel() notify the other thread after they set the closed state, thus the other thread can see
+     * @note the consumer only sees a batch when it is full, or after `flush()` or `close()`. This channel is optimized for throughput, NOT latency.
+     * @warning `close()` and `cancel()` notify the other thread after they set the closed state, thus the other thread can see
      *      the closed state before they return. Do not destroy the channel before they return (e.g. join the other thread first).
      */
     template<typename T>
@@ -49,6 +49,7 @@ namespace dice::template_library {
 
         // producer only
         alignas(cache_line) uint32_t push_buf_ = 0;         ///< buffer of the producer
+        bool push_closed_ = false;                          ///< a flush returned false
 
         // consumer only
         alignas(cache_line) uint32_t pop_buf_ = 1;          ///< buffer of the consumer
@@ -67,10 +68,9 @@ namespace dice::template_library {
             return slot;
         }
 
-        /// exchange the buffer own with the buffer in slot_, and toggle full_flag
-        /// @param slot value of slot_, the producer calls this only if slot is not full, the consumer only if it is full.
-        ///     The other thread does not change the index or full_flag in that state, thus one xor is sufficient
-        ///     and a concurrent closed_flag stays intact.
+        /// consumer: exchange the buffer `own` with the full buffer in `slot_`, and clear `full_flag`
+        /// @param slot value of `slot_`, with `full_flag` set. In this state, the producer does not change the index or `full_flag`.
+        ///     Thus, one xor is sufficient, and a concurrent `closed_flag` stays intact.
         void exchange(uint32_t &own, uint32_t slot) noexcept {
             slot_.fetch_xor(((slot ^ own) & index_mask) | full_flag, std::memory_order_acq_rel);
             own = slot & index_mask;
@@ -121,7 +121,11 @@ namespace dice::template_library {
 
         /**
          * Producer: flush, then close the channel.
+         * If the batch is not empty, this call blocks while the consumer did not yet take the previous batch, like `flush()`.
          * The consumer can still receive the elements that are already flushed.
+         * A consumer that stops early calls `cancel()` instead.
+         *
+         * @return false if the channel was already closed. In that case, the producer drops the elements of the last batch.
          */
         bool close() noexcept {
             bool const flushed = flush();
@@ -154,27 +158,37 @@ namespace dice::template_library {
         bool flush() noexcept {
             auto &buf = bufs_[push_buf_];
             if (buf.empty()) {
-                return !closed();
+                push_closed_ = closed();
+                return !push_closed_;
             }
 
-            auto const slot = wait_while(full_flag);
-            if (slot & closed_flag) {
+            auto slot = wait_while(full_flag);
+            // CAS, because the consumer can set `closed_flag` after `wait_while()`
+            if ((slot & closed_flag) || !slot_.compare_exchange_strong(slot, push_buf_ | full_flag,
+                                                                      std::memory_order_acq_rel, std::memory_order_acquire)) {
                 buf.clear();
+                push_closed_ = true;
                 return false;
             }
 
-            exchange(push_buf_, slot);
+            push_buf_ = slot & index_mask;
+            slot_.notify_one();
             return true;
         }
 
         /**
          * Producer: emplace an element into the current batch, flushes if the batch is full.
+         * If the batch is full, this call blocks like `flush()`.
+         * `push(value_type &&)` can move from its argument, also if it returns false.
          *
          * @return false if this or an earlier flush failed because the channel is closed. The producer then drops the batch and this element.
          * @note a close is only detected at a flush
          */
         template<typename ...Args>
         bool emplace(Args &&...args) noexcept(std::is_nothrow_constructible_v<value_type, decltype(std::forward<Args>(args))...>) {
+            if (push_closed_) [[unlikely]] {
+                return false;
+            }
             auto &buf = bufs_[push_buf_];
             buf.emplace_back(std::forward<Args>(args)...);
             return buf.size() < buf.capacity() || flush();
@@ -204,6 +218,10 @@ namespace dice::template_library {
 
         public:
             explicit iterator(batched_spsc_channel *chan) noexcept : chan_{chan} {
+                if (chan_->pop_pos_ < chan_->bufs_[chan_->pop_buf_].size()) {
+                    ++chan_->pop_pos_;// an earlier iterator has already yielded the element
+                }
+
                 chan_->fill();
             }
 
@@ -233,6 +251,12 @@ namespace dice::template_library {
         /**
          * Consumer: an iterator over all present and future elements of this channel
          * @note iterator == end() is true once the channel is closed and all flushed elements are consumed
+         * @note all iterators show the element at the position of the consumer. Like `begin()` of `channel`, `begin()`
+         *     and the constructor of `iterator` step over the element that an earlier iterator shows. Thus, after a
+         *     `break`, the next `begin()` starts at the next element. A check `begin() != end()` consumes the element
+         *     that it finds, and a loop over `std::views::take(n)` consumes up to `n + 1` elements.
+         * @note a reference to an element is valid until the consumer calls `++`, `begin()` or the constructor of
+         *     `iterator` again.
          */
         [[nodiscard]] iterator begin() noexcept {
             return iterator{this};
