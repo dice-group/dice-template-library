@@ -179,10 +179,15 @@ TEST_SUITE("batched_spsc_channel") {
     TEST_CASE("the receiver destructor releases a producer that needs the slot") {
         auto [tx, rx] = dtl::make_batched_spsc_channel<int>(1);
         REQUIRE(tx.push(1));
-        std::jthread const producer{[tx = std::move(tx)]() mutable {
+        std::atomic<bool> ready = false;
+        std::jthread const producer{[tx = std::move(tx), &ready]() mutable {
+            ready = true;
+            ready.notify_one();
             CHECK_FALSE(tx.push(2));
             CHECK(tx.closed());
         }};
+        ready.wait(false);
+        std::this_thread::sleep_for(std::chrono::milliseconds{50}); // Let the producer block in `flush()`.
         auto consumer = std::move(rx);
     }
 
