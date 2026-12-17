@@ -162,35 +162,35 @@ consumer skips intermediate updates and only ever sees the latest state. Read it
 
 ### `batched_spsc_channel`
 One producer sends elements to one consumer in FIFO order. The threads synchronize once per batch.
-The consumer sees a batch when it is full or when the producer calls `flush()` or `close()`.
-
-Use the channel directly or call `split()` once before you start the threads.
-Each endpoint holds one pointer to the channel. You can move each endpoint to a thread.
-You cannot copy an endpoint. Keep the channel alive until both threads finish.
+Use `make_batched_spsc_channel<T>()` to get a sender and a receiver.
+You can move either endpoint to a thread. You cannot copy an endpoint.
 
 ```cpp
-dice::template_library::batched_spsc_channel<int> chan{64};
-auto [tx, rx] = chan.split();
+auto [tx, rx] = dice::template_library::make_batched_spsc_channel<int>(64);
 
-std::jthread producer{[tx = std::move(tx)]() mutable {
-    tx.push(42);
-    tx.close();
-}};
+std::jthread producer{[](auto sender) { sender.push(42); }, std::move(tx)};
 
 for (int value : rx) {
     std::cout << value << '\n';
 }
 ```
 
-After `split()`, use only the endpoints. The endpoint destructors do not close the channel.
+The factory allocates the channel once. Each endpoint holds one pointer.
+The last endpoint releases the channel and its three buffers.
 
-* The producer calls `push()` or `emplace()` on the sender. Call `flush()` to send a partial batch.
-  Call `close()` to send the last batch and close the channel.
-  All four calls can block until the consumer takes the previous batch or calls `cancel()`.
-  The producer detects a closed channel only at a flush.
-* The consumer reads the receiver as an input range. If the consumer stops early, call `cancel()` on the receiver.
-  The consumer can still read the batches that the producer sent before the cancellation.
+* The sender collects elements with `push()` or `emplace()` and sends each full batch.
+  Call `flush()` to send a partial batch. Call `close()` to flush and close the channel.
+  All four calls can block until the receiver takes the previous batch or cancels the channel.
+  The sender detects cancellation at the next flush.
+* The sender destructor closes the channel without a wait.
+  The receiver can read the last partial batch unless the consumer already cancelled the channel.
+* The receiver is an input range. Its destructor cancels the channel.
+  If you exit the loop early, call `rx.cancel()` before you join the producer thread.
+  The receiver can still read the batches that the sender sent before the cancellation.
 * Both endpoints provide `closed()`.
+
+You can also construct `batched_spsc_channel<T>` directly to control its lifetime.
+In this case, call `close()` explicitly and keep the channel alive until both threads finish.
 
 All iterators share the position of the consumer. Both `begin()` and the constructor of `iterator` advance past the current element.
 After a `break`, the next `begin()` starts at the next element.

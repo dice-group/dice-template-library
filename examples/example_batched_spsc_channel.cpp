@@ -5,18 +5,20 @@
 #include <thread>
 #include <utility>
 
-int main() {
-    dice::template_library::batched_spsc_channel<int> chan{64};
-    auto [tx, rx] = chan.split();
+namespace dtl = dice::template_library;
 
-    std::jthread producer{[tx = std::move(tx)]() mutable {
-        for (int x = 0; x < 1000; ++x) {
-            if (!tx.push(x)) {
-                return;
-            }
+void produce(dtl::batched_spsc_channel<int>::sender tx) {
+    for (int x = 0; x < 1000; ++x) {
+        if (!tx.push(x)) {
+            return;
         }
-        tx.close(); // Flush the last partial batch.
-    }};
+    }
+    // The sender destructor makes the last partial batch available.
+}
+
+int main() {
+    auto [tx, rx] = dtl::make_batched_spsc_channel<int>(64);
+    std::jthread producer{produce, std::move(tx)};
 
     int expected = 0;
     for (int const x : rx) {
