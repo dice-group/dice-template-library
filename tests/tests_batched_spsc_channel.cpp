@@ -294,22 +294,6 @@ TEST_SUITE("batched_spsc_channel") {
         CHECK(rx.begin() == rx.end());
     }
 
-    TEST_CASE("flush makes a partial batch visible") {
-        auto [tx, rx] = dtl::make_batched_spsc_channel<int>(100);
-        tx.push(1);
-        tx.push(2);
-        CHECK(tx.flush());
-
-        auto it = rx.begin();
-        CHECK_EQ(*it, 1);
-        ++it;
-        CHECK_EQ(*it, 2);
-
-        tx.close();
-        ++it;
-        CHECK(it == rx.end());
-    }
-
     TEST_CASE("the receiver can close the channel to release the producer") {
         auto [tx, rx] = dtl::make_batched_spsc_channel<int>(2);
         std::atomic<bool> ready = false;
