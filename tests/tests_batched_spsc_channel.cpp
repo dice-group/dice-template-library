@@ -312,7 +312,7 @@ TEST_SUITE("batched_spsc_channel") {
         ready.wait(false);
         std::this_thread::sleep_for(std::chrono::milliseconds{50}); // Let the producer block in `flush()`.
         rx.close();
-        producer.join(); // A call to `begin()` would also wake the producer.
+        producer.join(); // Join before the read so that only `close()` can wake the producer.
 
         // The consumer can still read the first batch.
         CHECK(std::ranges::equal(rx, std::array{0, 1}));
