@@ -63,7 +63,10 @@ TEST_SUITE("batched_spsc_channel") {
         CHECK(tx.closed());
         REQUIRE(rx.closed());
         auto consumer = std::move(rx);
-        CHECK(std::ranges::equal(consumer, std::array{2, 3}));
+        ++it;
+        REQUIRE(it != consumer.end());
+        CHECK_EQ(*it, 2);
+        CHECK(std::ranges::equal(consumer, std::array{3}));
     }
 
     TEST_CASE("the sender transfers full batches and a partial batch to the receiver") {
