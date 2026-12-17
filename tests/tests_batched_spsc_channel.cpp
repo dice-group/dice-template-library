@@ -9,6 +9,7 @@
 #include <chrono>
 #include <concepts>
 #include <cstddef>
+#include <future>
 #include <memory>
 #include <ranges>
 #include <string>
@@ -81,6 +82,26 @@ TEST_SUITE("batched_spsc_channel") {
             CHECK_EQ(*value, expected++);
         }
         CHECK_EQ(expected, 10);
+    }
+
+    TEST_CASE("the sender destructor wakes a consumer that waits for the first batch") {
+        auto [tx, rx] = dtl::make_batched_spsc_channel<int>(2);
+        REQUIRE(tx.push(1));
+        std::atomic<bool> ready = false;
+        auto consumer = std::async(std::launch::async, [&] {
+            ready = true;
+            ready.notify_one();
+            return std::ranges::equal(rx, std::array{1});
+        });
+
+        ready.wait(false);
+        CHECK(consumer.wait_for(std::chrono::milliseconds{50}) == std::future_status::timeout);
+        { auto source = std::move(tx); }
+        if (consumer.wait_for(std::chrono::seconds{5}) == std::future_status::timeout) {
+            rx.close(); // Wake the consumer so that the test can report the failure.
+            FAIL("The sender destructor did not wake the consumer.");
+        }
+        CHECK(consumer.get());
     }
 
     TEST_CASE("the receiver outlives an empty sender") {
