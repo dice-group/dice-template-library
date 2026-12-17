@@ -3,22 +3,25 @@
 #include <cassert>
 #include <iostream>
 #include <thread>
+#include <utility>
 
+namespace dtl = dice::template_library;
+
+void produce(dtl::batched_spsc_channel<int>::sender tx) noexcept {
+    for (int x = 0; x < 1000; ++x) {
+        if (!tx.push(x)) {
+            return;
+        }
+    }
+    // The sender destructor makes the last partial batch available.
+}
 
 int main() {
-    // the producer collects 64 elements, then the consumer receives them as one batch
-    dice::template_library::batched_spsc_channel<int> chan{64};
+    auto [tx, rx] = dtl::make_batched_spsc_channel<int>(64);
+    std::jthread const producer{produce, std::move(tx)};
 
-    std::jthread producer{[&chan]() {
-        for (int x = 0; x < 1000; ++x) {
-            chan.push(x);
-        }
-        chan.close(); // flushes the last (partial) batch, don't forget to close
-    }};
-
-    // the consumer receives all elements in FIFO order
     int expected = 0;
-    for (int const x : chan) {
+    for (int const x : rx) {
         assert(x == expected);
         expected = x + 1;
     }

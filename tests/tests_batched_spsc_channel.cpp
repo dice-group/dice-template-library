@@ -7,11 +7,13 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <concepts>
 #include <cstddef>
 #include <memory>
 #include <ranges>
 #include <string>
 #include <thread>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -19,6 +21,142 @@ TEST_SUITE("batched_spsc_channel") {
     namespace dtl = dice::template_library;
 
     static_assert(std::ranges::input_range<dtl::batched_spsc_channel<int>>);
+
+    template<typename E>
+    concept CanPush = requires (E &e) { e.push(1); };
+
+    template<typename E>
+    concept CanClose = requires (E &e) { e.close(); };
+
+    template<typename E>
+    concept CanCancel = requires (E &e) { e.cancel(); };
+
+    using Channel = dtl::batched_spsc_channel<int>;
+    using Sender = Channel::sender;
+    using Receiver = Channel::receiver;
+
+    static_assert(!std::constructible_from<Sender, std::shared_ptr<Channel>>);
+    static_assert(!std::constructible_from<Receiver, std::shared_ptr<Channel>>);
+    static_assert(sizeof(Sender) == sizeof(std::shared_ptr<Channel>));
+    static_assert(sizeof(Receiver) == sizeof(std::shared_ptr<Channel>));
+    static_assert(std::movable<Sender> && !std::copy_constructible<Sender>);
+    static_assert(std::movable<Receiver> && !std::copy_constructible<Receiver>);
+    static_assert(!std::is_copy_assignable_v<Sender> && !std::is_copy_assignable_v<Receiver>);
+    static_assert(CanPush<Sender> && CanClose<Sender> && !CanCancel<Sender>);
+    static_assert(!CanPush<Receiver> && !CanClose<Receiver> && CanCancel<Receiver>);
+    static_assert(!std::ranges::range<Sender>);
+    static_assert(std::ranges::input_range<Receiver>);
+    static_assert(noexcept(std::declval<Sender &>().emplace(1)));
+    static_assert(!noexcept(std::declval<dtl::batched_spsc_channel<std::string>::sender &>().emplace("text")));
+
+    TEST_CASE("the sender can flush and close the channel explicitly") {
+        auto [tx, rx] = dtl::make_batched_spsc_channel<int>(4);
+        CHECK_FALSE(tx.closed());
+        CHECK_FALSE(rx.closed());
+
+        int const first = 1;
+        CHECK(tx.push(first));
+        CHECK(tx.emplace(2));
+        CHECK(tx.flush());
+        auto it = rx.begin();
+        REQUIRE(it != rx.end());
+        CHECK_EQ(*it, 1);
+        CHECK(tx.push(3));
+        CHECK(tx.close());
+        CHECK(tx.closed());
+        CHECK(rx.closed());
+        auto consumer = std::move(rx);
+        CHECK(std::ranges::equal(consumer, std::array{2, 3}));
+    }
+
+    TEST_CASE("the sender transfers full batches and a partial batch to the receiver") {
+        auto [tx, rx] = dtl::make_batched_spsc_channel<std::unique_ptr<int>>(3);
+        std::jthread const producer{[tx = std::move(tx)]() mutable {
+            for (int ix = 0; ix < 10; ++ix) {
+                CHECK(tx.push(std::make_unique<int>(ix)));
+            }
+        }};
+
+        int expected = 0;
+        for (auto const &value : rx) {
+            CHECK_EQ(*value, expected++);
+        }
+        CHECK_EQ(expected, 10);
+    }
+
+    TEST_CASE("the receiver outlives an empty sender") {
+        auto rx = dtl::make_batched_spsc_channel<int>().second;
+        CHECK(rx.closed());
+        CHECK(rx.begin() == rx.end());
+    }
+
+    TEST_CASE("the sender can release all three buffers before the consumer resumes") {
+        auto [tx, rx] = dtl::make_batched_spsc_channel<int>(2);
+        {
+            auto producer = std::move(tx);
+            CHECK(producer.push(1));
+            CHECK(producer.push(2));
+            auto it = rx.begin();
+            REQUIRE(it != rx.end());
+            REQUIRE_EQ(*it, 1);
+            CHECK(producer.push(3));
+            CHECK(producer.push(4));
+            CHECK(producer.push(5));
+            // The slot holds the second batch. The destructor must not wait for the consumer.
+        }
+        CHECK(rx.closed());
+        CHECK(std::ranges::equal(rx, std::array{2, 3, 4, 5}));
+        CHECK(rx.begin() == rx.end());
+    }
+
+    TEST_CASE("the sender destructor respects a prior cancellation") {
+        auto [tx, rx] = dtl::make_batched_spsc_channel<std::shared_ptr<int>>(2);
+        auto const first = std::make_shared<int>(1);
+        auto const last = std::make_shared<int>(2);
+        {
+            auto producer = std::move(tx);
+            CHECK(producer.push(first));
+            CHECK(producer.flush());
+            CHECK(producer.push(last));
+            rx.cancel();
+        }
+        CHECK_EQ(last.use_count(), 1);
+        CHECK(std::ranges::equal(rx, std::array{first}));
+    }
+
+    TEST_CASE("move assignment releases the old endpoints") {
+        auto [tx, rx] = dtl::make_batched_spsc_channel<int>();
+        auto [other_tx, other_rx] = dtl::make_batched_spsc_channel<int>();
+        CHECK(tx.push(1));
+        tx = std::move(other_tx);
+        CHECK(std::ranges::equal(rx, std::array{1}));
+        CHECK(tx.push(2));
+        other_rx = std::move(rx);
+        CHECK(tx.closed());
+        CHECK_FALSE(tx.flush());
+        CHECK(other_rx.begin() == other_rx.end());
+    }
+
+    TEST_CASE("the receiver destructor releases a producer that needs the slot") {
+        auto [tx, rx] = dtl::make_batched_spsc_channel<int>(1);
+        REQUIRE(tx.push(1));
+        std::jthread const producer{[tx = std::move(tx)]() mutable {
+            CHECK_FALSE(tx.push(2));
+            CHECK(tx.closed());
+        }};
+        auto consumer = std::move(rx);
+    }
+
+    TEST_CASE("the last endpoint frees the elements after concurrent destruction") {
+        auto const value = std::make_shared<int>(1);
+        for (int trial = 0; trial < 100; ++trial) {
+            auto [tx, rx] = dtl::make_batched_spsc_channel<std::shared_ptr<int>>(2);
+            CHECK(tx.push(value));
+            std::jthread const producer{[tx = std::move(tx)] {}};
+            auto consumer = std::move(rx);
+        }
+        CHECK_EQ(value.use_count(), 1);
+    }
 
     TEST_CASE("fifo across batches") {
         // 1000 is not a multiple of the batch size, thus close() must flush a partial batch
@@ -75,27 +213,27 @@ TEST_SUITE("batched_spsc_channel") {
     }
 
     TEST_CASE("cancel unblocks the producer") {
-        dtl::batched_spsc_channel<int> chan{2};
+        auto [tx, rx] = dtl::make_batched_spsc_channel<int>(2);
         std::atomic<bool> ready = false;
-        std::jthread producer{[&] {
+        std::jthread producer{[tx = std::move(tx), &ready]() mutable {
             for (int ix = 0; ix < 3; ++ix) {
-                CHECK(chan.push(ix));
+                CHECK(tx.push(ix));
             }
             ready = true;
             ready.notify_one();
 
-            // without a consumer, the second flush blocks until the cancel
-            CHECK_FALSE(chan.push(3));
-            CHECK_FALSE(chan.flush());
+            // The second flush blocks until the consumer calls `cancel()`.
+            CHECK_FALSE(tx.push(3));
+            CHECK_FALSE(tx.flush());
         }};
 
         ready.wait(false);
-        std::this_thread::sleep_for(std::chrono::milliseconds{50});// let the producer block in flush()
-        chan.cancel();
-        producer.join();// before the consumer runs, because the consumer also wakes the producer
+        std::this_thread::sleep_for(std::chrono::milliseconds{50}); // Let the producer block in `flush()`.
+        rx.cancel();
+        producer.join(); // A call to `begin()` would also wake the producer.
 
-        // the batch that was flushed before the cancel is still there
-        CHECK(std::ranges::equal(chan, std::array{0, 1}));
+        // The consumer can still read the first batch.
+        CHECK(std::ranges::equal(rx, std::array{0, 1}));
     }
 
     TEST_CASE("a closed flush destroys the dropped batch") {

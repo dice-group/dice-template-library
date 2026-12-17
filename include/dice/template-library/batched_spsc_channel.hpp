@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
+#include <memory>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -14,11 +15,22 @@
 namespace dice::template_library {
 
     /**
+     * Create a channel with one sender and one receiver. The two endpoints own the channel.
+     * The sender destructor closes the channel. Unless the receiver cancelled the channel, it can read the last partial batch.
+     * The receiver destructor cancels the channel. Neither destructor waits for the other endpoint.
+     *
+     * @param batch_size Number of elements per batch. Use a value greater than zero.
+     * @return A pair of endpoints. You can move each endpoint but you cannot copy it.
+     */
+    template<typename T>
+    [[nodiscard]] auto make_batched_spsc_channel(size_t batch_size = 1024);
+
+    /**
      * A single producer, single consumer channel that transfers the elements in batches.
      * The consumer receives the elements in FIFO order, there is one synchronization per batch.
      * Three buffers rotate between producer and consumer, thus there are no allocations after construction.
      *
-     * @note the consumer only sees a batch when it is full, or after `flush()` or `close()`. This channel is optimized for throughput, NOT latency.
+     * @note The consumer sees each full batch. A call to `flush()`, `close()` or the sender destructor can also send a partial batch.
      * @warning `close()` and `cancel()` notify the other thread after they set the closed state, thus the other thread can see
      *      the closed state before they return. Do not destroy the channel before they return (e.g. join the other thread first).
      */
@@ -30,8 +42,9 @@ namespace dice::template_library {
 
     private:
         static constexpr uint32_t index_mask = 0b11;
-        static constexpr uint32_t full_flag = 0b100;   ///< the buffer in slot_ is a batch for the consumer
-        static constexpr uint32_t closed_flag = 0b1000;///< the channel is closed
+        static constexpr uint32_t full_flag = 0b100; ///< The slot holds a batch for the consumer.
+        static constexpr uint32_t closed_flag = 0b1000; ///< The channel is closed.
+        static constexpr uint32_t final_flag = 0b10000; ///< The consumer can take the last batch from `push_buf_`.
 
         // The data of the producer and of the consumer are on different cache lines.
         // The value is a constant, because `std::hardware_destructive_interference_size` changes with the compiler and its flags.
@@ -47,9 +60,9 @@ namespace dice::template_library {
         // only one thread uses a buffer at a time.
         std::array<buffer, 3> bufs_;
 
-        // producer only
-        alignas(cache_line) uint32_t push_buf_ = 0;         ///< buffer of the producer
-        bool push_closed_ = false;                          ///< a flush returned false
+        // Only the producer uses this buffer until it sets `final_flag`.
+        alignas(cache_line) uint32_t push_buf_ = 0;
+        bool push_closed_ = false; ///< A flush returned false.
 
         // consumer only
         alignas(cache_line) uint32_t pop_buf_ = 1;          ///< buffer of the consumer
@@ -57,7 +70,7 @@ namespace dice::template_library {
         typename buffer::iterator pop_end_{};               ///< end of the buffer of the consumer
 
         // communication between producer and consumer
-        alignas(cache_line) std::atomic<uint32_t> slot_ = 2;///< index of the buffer in transit, plus flags
+        alignas(cache_line) std::atomic<uint32_t> slot_ = 2; ///< Index of the buffer in transit, plus flags.
 
         /// wait while the flags of slot_ are equal to blocked
         uint32_t wait_while(uint32_t blocked) const noexcept {
@@ -78,7 +91,7 @@ namespace dice::template_library {
             slot_.notify_one();
         }
 
-        /// consumer: if the buffer is exhausted, exchange it for the next batch (stays empty if closed)
+        /// Take the batch in the slot before the last batch in the buffer of the producer.
         void fill() noexcept {
             if (pop_cur_ != pop_end_) {
                 return;
@@ -87,6 +100,9 @@ namespace dice::template_library {
             bufs_[pop_buf_].clear();
             if (auto const slot = wait_while(0); slot & full_flag) {
                 exchange(pop_buf_, slot);
+            } else if (slot & final_flag) {
+                // The sender has released its buffer. After the last batch, `clear()` leaves this buffer empty.
+                pop_buf_ = push_buf_;
             }
 
             auto &buf = bufs_[pop_buf_];
@@ -266,7 +282,137 @@ namespace dice::template_library {
         [[nodiscard]] sentinel end() const noexcept {
             return std::default_sentinel;
         }
+
+    private:
+        // Publish the last batch in place. The slot can still contain the previous batch.
+        void finish() noexcept {
+            auto slot = slot_.load(std::memory_order_relaxed);
+            while (!(slot & closed_flag)) {
+                // Retry if the receiver took the previous batch. Stop if it cancelled the channel.
+                if (slot_.compare_exchange_weak(
+                        slot,
+                        slot | closed_flag | final_flag,
+                        std::memory_order_release,
+                        std::memory_order_relaxed
+                    )) {
+                    slot_.notify_one();
+                    return;
+                }
+            }
+            bufs_[push_buf_].clear();
+        }
+
+    public:
+        /// The producer uses this endpoint to send batches to the consumer.
+        struct sender {
+        private:
+            friend auto make_batched_spsc_channel<T>(size_t);
+
+            std::shared_ptr<batched_spsc_channel> chan_;
+
+            explicit sender(std::shared_ptr<batched_spsc_channel> chan) noexcept : chan_{std::move(chan)} {}
+
+        public:
+            using value_type = T;
+
+            sender(sender const &) = delete;
+            sender(sender &&) noexcept = default;
+
+            sender &operator=(sender const &) = delete;
+
+            sender &operator=(sender &&other) noexcept {
+                sender next{std::move(other)};
+                chan_.swap(next.chan_);
+                return *this;
+            }
+
+            ~sender() noexcept {
+                if (chan_) {
+                    chan_->finish();
+                }
+            }
+
+            [[nodiscard]] bool closed() const noexcept {
+                return chan_->closed();
+            }
+
+            template<typename... Args>
+            bool emplace(Args &&...args) noexcept(std::is_nothrow_constructible_v<T, Args &&...>) {
+                return chan_->emplace(std::forward<Args>(args)...);
+            }
+
+            bool push(T const &value) noexcept(std::is_nothrow_copy_constructible_v<T>) {
+                return chan_->push(value);
+            }
+
+            bool push(T &&value) noexcept(std::is_nothrow_move_constructible_v<T>) {
+                return chan_->push(std::move(value));
+            }
+
+            bool flush() noexcept {
+                return chan_->flush();
+            }
+
+            bool close() noexcept {
+                return chan_->close();
+            }
+        };
+
+        /// The consumer uses this endpoint as an input range.
+        struct receiver {
+        private:
+            friend auto make_batched_spsc_channel<T>(size_t);
+
+            std::shared_ptr<batched_spsc_channel> chan_;
+
+            explicit receiver(std::shared_ptr<batched_spsc_channel> chan) noexcept : chan_{std::move(chan)} {}
+
+        public:
+            using value_type = T;
+            using iterator = batched_spsc_channel::iterator;
+            using sentinel = batched_spsc_channel::sentinel;
+
+            receiver(receiver const &) = delete;
+            receiver(receiver &&) noexcept = default;
+
+            receiver &operator=(receiver const &) = delete;
+
+            receiver &operator=(receiver &&other) noexcept {
+                receiver next{std::move(other)};
+                chan_.swap(next.chan_);
+                return *this;
+            }
+
+            ~receiver() noexcept {
+                if (chan_) {
+                    chan_->cancel();
+                }
+            }
+
+            [[nodiscard]] bool closed() const noexcept {
+                return chan_->closed();
+            }
+
+            void cancel() noexcept {
+                chan_->cancel();
+            }
+
+            [[nodiscard]] iterator begin() noexcept {
+                return chan_->begin();
+            }
+
+            [[nodiscard]] sentinel end() const noexcept {
+                return chan_->end();
+            }
+        };
     };
+
+    template<typename T>
+    [[nodiscard]] auto make_batched_spsc_channel(size_t batch_size) {
+        using channel = batched_spsc_channel<T>;
+        auto chan = std::make_shared<channel>(batch_size);
+        return std::pair{typename channel::sender{chan}, typename channel::receiver{std::move(chan)}};
+    }
 
 }// namespace dice::template_library
 
