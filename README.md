@@ -198,14 +198,23 @@ The last endpoint releases the channel and its three buffers.
   The receiver can still read the batches that the sender sent before the receiver closed the channel.
 * Both endpoints provide `closed()`.
 
-All iterators share the position of the consumer. Both `begin()` and the constructor of `iterator` advance past the current element.
+Like `std::istream_iterator`, the channel iterator reads an element on construction from its source and on each increment.
+`operator*()` returns the current element. All iterators of a receiver share one position.
+Both `rx.begin()` and direct construction of an iterator from `rx` advance past the current element.
 After a `break`, the next `begin()` starts at the next element.
 A check such as `rx.begin() != rx.end()` consumes the element that it finds.
-A loop over `std::views::take(n)` consumes up to `n + 1` elements.
-The last increment can wait for element `n + 1` or the end of the channel.
-To stop after `n` elements, use a counter and `break`.
+
 A reference to an element stays valid until the consumer advances, assigns to the receiver or destroys the receiver.
 An iterator stays valid until the consumer assigns to the receiver or destroys the receiver.
+
+**Range adaptors can block after the last element that you request.**
+A loop over `rx | std::views::take(n)` or `std::views::counted(rx.begin(), n)` can consume up to `n + 1` elements.
+The algorithm `std::ranges::copy_n` can also read one extra element.
+If element `n` ends a batch, the last increment can wait for element `n + 1` or the end of the channel.
+If the producer waits for a reply before it sends the next batch, both threads can deadlock.
+
+To stop after `n` elements, use a counter and `break` in a loop over `rx`.
+If `n` is zero, skip the loop because `begin()` can block.
 
 ### `variant2`
 Like `std::variant` but specifically optimized for usage with two types/variants. 
