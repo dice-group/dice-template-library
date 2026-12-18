@@ -72,6 +72,23 @@ namespace dice::template_library {
      * You can move each endpoint to a thread. You cannot copy an endpoint.
      * After you move an endpoint, you can only destroy the source or assign another endpoint to it.
      *
+     * @warning If the consumer exits early, this declaration order can cause a deadlock.
+     * @code
+     * auto [tx, rx] = dtl::make_batched_spsc_channel<int>(64);
+     * std::jthread const producer{produce, std::move(tx)};
+     * @endcode
+     * At scope exit, the destructor of `producer` joins the thread before the destructor of `rx` closes the channel.
+     * The stop request alone does not wake a producer that waits in `flush()`.
+     *
+     * Declare `producer` first so that `rx` closes the channel before the join, even on an exception.
+     * @code
+     * std::jthread producer;
+     * auto [tx, rx] = dtl::make_batched_spsc_channel<int>(64);
+     * producer = std::jthread{produce, std::move(tx)};
+     * @endcode
+     * In `produce`, return when `push()` returns `false`.
+     * If you call `producer.join()` after an early exit from the loop, call `rx.close()` first.
+     *
      * @param batch_size Number of elements per batch. Use a value greater than zero.
      * @return The sender and the receiver that own the channel.
      */

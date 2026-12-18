@@ -17,8 +17,9 @@ void produce(dtl::bspsc_sender<int> tx) noexcept {
 }
 
 int main() {
+    std::jthread producer; // Declare the thread first so that `rx` closes the channel before `join()`.
     auto [tx, rx] = dtl::make_batched_spsc_channel<int>(64);
-    std::jthread const producer{produce, std::move(tx)};
+    producer = std::jthread{produce, std::move(tx)};
 
     int expected = 0;
     for (int const x : rx) {

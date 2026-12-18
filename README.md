@@ -167,14 +167,18 @@ You can move either endpoint to a thread. You cannot copy an endpoint.
 After you move an endpoint, you can only destroy the source or assign another endpoint to it.
 
 ```cpp
+std::jthread producer;
 auto [tx, rx] = dice::template_library::make_batched_spsc_channel<int>(64);
-
-std::jthread const producer{[](dice::template_library::bspsc_sender<int> sender) { sender.push(42); }, std::move(tx)};
+producer = std::jthread{[](dice::template_library::bspsc_sender<int> sender) { sender.push(42); }, std::move(tx)};
 
 for (int value : rx) {
     std::cout << value << '\n';
 }
 ```
+
+Declare `producer` first so that the destructor of `rx` closes the channel before `~jthread()` calls `join()`.
+Otherwise, an early return or an exception can cause a deadlock if the producer waits in `flush()`.
+The producer must stop when `push()` returns `false`.
 
 The factory creates the channel with `std::make_shared`. Each endpoint holds a `std::shared_ptr` to the same channel.
 The threads exchange buffer indices. They do not copy the shared pointers when they transfer a batch.
