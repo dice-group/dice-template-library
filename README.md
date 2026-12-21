@@ -20,7 +20,7 @@ It contains:
 - `fmt_join`: A helper to join elements of a range with a separator for use with `std::format` alike [fmt::join](https://fmt.dev/latest/api/#range-and-tuple-formatting)
 - `channel`: A single producer, single consumer queue
 - `exchange_channel`: Like `channel`, but retains only the most recently sent value (unread values are overwritten)
-- `batched_spsc_channel`: Similar to `channel`, but transfers the elements in batches (optimized for throughput, not latency)
+- `bspsc_channel`: Similar to `channel`, but transfers the elements in batches (optimized for throughput, not latency)
 - `variant2`: Like `std::variant` but optimized for exactly two types
 - `mutex`/`shared_mutex`: Rust inspired mutex interfaces that hold their data instead of living next to it
 - `static_string`: A string type that is smaller than `std::string` for use cases where you do not need to resize the string
@@ -160,15 +160,15 @@ Like `channel`, but only the most recently sent value is retained: pushing overw
 consumer skips intermediate updates and only ever sees the latest state. Read it with `pop()` (blocking) or
 `try_pop()` (non-blocking), or iterate it as a range until it is `close()`d.
 
-### `batched_spsc_channel`
+### `bspsc_channel`
 One producer sends elements to one consumer in FIFO order. The threads synchronize once per batch.
-The function `make_batched_spsc_channel<T>()` returns a `std::pair<bspsc_sender<T>, bspsc_receiver<T>>`.
+The function `make_bspsc_channel<T>()` returns a `std::pair<bspsc_sender<T>, bspsc_receiver<T>>`.
 You can move either endpoint to a thread. You cannot copy an endpoint.
 After you move an endpoint, you can only destroy the source or assign another endpoint to it.
 
 ```cpp
 std::jthread producer;
-auto [tx, rx] = dice::template_library::make_batched_spsc_channel<int>(64);
+auto [tx, rx] = dice::template_library::make_bspsc_channel<int>(64);
 producer = std::jthread{[](dice::template_library::bspsc_sender<int> sender) { sender.push(42); }, std::move(tx)};
 
 for (int value : rx) {

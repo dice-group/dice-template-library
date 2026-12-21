@@ -1,4 +1,4 @@
-#include <dice/template-library/batched_spsc_channel.hpp>
+#include <dice/template-library/bspsc_channel.hpp>
 
 #include <cassert>
 #include <iostream>
@@ -18,7 +18,7 @@ void produce(dtl::bspsc_sender<int> tx) noexcept {
 
 int main() {
     std::jthread producer; // Declare the thread first so that `rx` closes the channel before `join()`.
-    auto [tx, rx] = dtl::make_batched_spsc_channel<int>(64);
+    auto [tx, rx] = dtl::make_bspsc_channel<int>(64);
     producer = std::jthread{produce, std::move(tx)};
 
     int expected = 0;
