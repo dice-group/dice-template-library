@@ -4,6 +4,7 @@
 
 #include <doctest/doctest.h>
 
+#include <limits>
 #include <vector>
 #include <cstdint>
 
@@ -37,6 +38,36 @@ namespace dice::template_library {
 	}
 
 	TEST_SUITE("testing of compile time for_range") {
+		TEST_CASE("step size and exclusive end") {
+			std::vector<int> result;
+			for_range<0, 17, 8>([&](auto x) {
+				static_assert(std::is_same_v<decltype(x), std::integral_constant<int, x>>);
+				result.push_back(x);
+			});
+			REQUIRE(result == std::vector<int>{0, 8, 16});
+
+			result.clear();
+			for_range<5, -7, 4>([&](auto x) { result.push_back(x); });
+			REQUIRE(result == std::vector<int>{5, 1, -3});
+		}
+
+		TEST_CASE("unsigned decreasing range stops before wrapping") {
+			std::vector<unsigned> result;
+			for_range<17u, 0u, 8>([&](auto x) {
+				static_assert(std::is_same_v<decltype(x), std::integral_constant<unsigned, x>>);
+				result.push_back(x);
+			});
+			REQUIRE(result == std::vector<unsigned>{17, 9, 1});
+		}
+
+		TEST_CASE("step across signed limits") {
+			constexpr auto min = std::numeric_limits<int>::min();
+			constexpr auto max = std::numeric_limits<int>::max();
+			std::vector<int> result;
+			for_range<min, max, max>([&](auto x) { result.push_back(x); });
+			REQUIRE(result == std::vector<int>{min, -1, max - 1});
+		}
+
 		TEST_CASE("sum up some numbers (incr.)") {
 			ssize_t result = 0;
 			for_range<-5, 6>([&result](auto x) {

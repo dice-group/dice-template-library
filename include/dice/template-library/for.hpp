@@ -1,6 +1,7 @@
 #ifndef DICE_TEMPLATE_LIBRARY_FOR_HPP
 #define DICE_TEMPLATE_LIBRARY_FOR_HPP
 
+#include <concepts>
 #include <functional>
 #include <type_traits>
 #include <utility>
@@ -31,27 +32,36 @@ namespace dice::template_library {
 	/**
 	  * Call a lambda with a single templated argument from an integral range.
 	  * @tparam first start of the range
-	  * @tparam end end of the range (exclusive)
+	  * @tparam last end of the range (exclusive)
+	  * @tparam step positive step size in either direction (default 1)
 	  * @tparam F Type of the lambda
 	  * @param f The lambda
 	  *
 	  * @note first is allowed to be greater than last
 	  */
+	template<std::integral auto first, decltype(first) last, std::integral auto step, typename F>
+		requires (step > 0)
+	constexpr void for_range(F &&f) {
+		// Preserve integral promotions while computing distances across signed limits.
+		using value_type = decltype(+first);
+		using U = std::make_unsigned_t<value_type>;
+		constexpr auto start = static_cast<U>(first);
+		constexpr auto stop = static_cast<U>(last);
+		constexpr auto distance = first < last ? stop - start : start - stop;
+		constexpr auto count = distance / step + (distance % step != 0);
+
+		[&f]<U... xs>(std::integer_sequence<U, xs...>) {
+			if constexpr (first < last) {
+				for_values<static_cast<value_type>(start + xs * step)...>(std::forward<F>(f));
+			} else {
+				for_values<static_cast<value_type>(start - xs * step)...>(std::forward<F>(f));
+			}
+		}(std::make_integer_sequence<U, count>{});
+	}
+
 	template<std::integral auto first, decltype(first) last, typename F>
 	constexpr void for_range(F &&f) {
-		if constexpr (first < last) {
-			auto const impl = [&f]<auto... xs>(std::integer_sequence<decltype(first), xs...>) {
-				for_values<(first + xs)...>(std::forward<F>(f));
-			};
-
-			impl(std::make_integer_sequence<decltype(first), last - first>{});
-		} else {
-			auto const impl = [&f]<auto... xs>(std::integer_sequence<decltype(first), xs...>) {
-				for_values<(first - xs)...>(std::forward<F>(f));
-			};
-
-			impl(std::make_integer_sequence<decltype(first), first - last>{});
-		}
+		for_range<first, last, 1>(std::forward<F>(f));
 	}
 }// namespace dice::template_library
 #endif//DICE_TEMPLATE_LIBRARY_FOR_HPP
