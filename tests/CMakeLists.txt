@@ -70,7 +70,9 @@ custom_add_test(tests_variant2)
 add_executable(tests_type_traits tests_type_traits.cpp)
 custom_add_test(tests_type_traits)
 
+find_package(Threads REQUIRED)
 add_executable(tests_limit_allocator tests_limit_allocator.cpp)
+target_link_libraries(tests_limit_allocator PRIVATE Threads::Threads)
 custom_add_test(tests_limit_allocator)
 
 add_executable(tests_memfn tests_memfn.cpp)
