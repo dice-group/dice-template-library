@@ -3,6 +3,7 @@
 
 #include <dice/template-library/variant2.hpp>
 
+#include <initializer_list>
 #include <string>
 
 using namespace std::string_literals;
@@ -48,8 +49,48 @@ struct std::formatter<make_valueless> {
     }
 };
 
+struct brace_value {
+    int value = 0;
+
+    constexpr brace_value(int, int) noexcept : value{-1} {}
+
+    constexpr brace_value(std::initializer_list<int> elements) noexcept {
+        for (const auto element : elements) {
+            value += element;
+        }
+    }
+
+    constexpr brace_value(brace_value const &other) noexcept : value{other.value} {}
+    constexpr brace_value(brace_value &&other) noexcept : value{other.value} {}
+    constexpr brace_value &operator=(brace_value const &) noexcept = default;
+    constexpr brace_value &operator=(brace_value &&) noexcept = default;
+    constexpr ~brace_value() noexcept {}
+};
+
 TEST_SUITE("variant2") {
 	using namespace dice::template_library;
+
+	TEST_CASE("constant evaluation keeps brace initialization when alternatives change") {
+		static_assert(std::is_trivially_copyable_v<variant2<int, double>>);
+		constexpr bool works = [] {
+			variant2<int, brace_value> value;
+			if (get<0>(value) != 0) {
+				return false;
+			}
+
+			variant2<int, brace_value> in_place{std::in_place_index<1>, 1, 2};
+			if (get<1>(in_place).value != 3 || value.emplace<1>(4, 5).value != 9) {
+				return false;
+			}
+
+			variant2<int, brace_value> copied{value};
+			variant2<int, brace_value> moved{std::move(copied)};
+			value = 42;
+			value = std::move(moved);
+			return get<1>(value).value == 9;
+		}();
+		static_assert(works);
+	}
 
 	template<typename T, typename Variant>
 	struct variant_index;
