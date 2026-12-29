@@ -7,6 +7,7 @@
 #include <exception>
 #include <format>
 #include <functional>
+#include <memory>
 #include <type_traits>
 #include <utility>
 #include <variant>
@@ -99,10 +100,10 @@ namespace dice::template_library {
 
             switch (self.discriminant_) {
                 case discriminant_type::First: {
-                    return std::invoke(std::forward<F>(visitor), std::forward<Self>(self).a_);
+                    return std::invoke(std::forward<F>(visitor), std::forward<Self>(self).storage_.a_.value);
                 }
                 case discriminant_type::Second: {
-                    return std::invoke(std::forward<F>(visitor), std::forward<Self>(self).b_);
+                    return std::invoke(std::forward<F>(visitor), std::forward<Self>(self).storage_.b_.value);
                 }
                 case discriminant_type::ValuelessByException: {
                     throw std::bad_variant_access{};
@@ -123,13 +124,13 @@ namespace dice::template_library {
                     throw std::bad_variant_access{};
                 }
 
-                return std::forward<Self>(self).a_;
+                return std::forward<Self>(self).storage_.a_.value;
             } else { // ix == 1
                 if (self.discriminant_ != discriminant_type::Second) [[unlikely]] {
                     throw std::bad_variant_access{};
                 }
 
-                return std::forward<Self>(self).b_;
+                return std::forward<Self>(self).storage_.b_.value;
             }
         }
 
@@ -147,13 +148,13 @@ namespace dice::template_library {
                     return nullptr;
                 }
 
-                return &std::forward<Self>(self).a_;
+                return &std::forward<Self>(self).storage_.a_.value;
             } else { // ix == 1
                 if (self.discriminant_ != discriminant_type::Second) [[unlikely]] {
                     return nullptr;
                 }
 
-                return &std::forward<Self>(self).b_;
+                return &std::forward<Self>(self).storage_.b_.value;
             }
         }
 
@@ -189,16 +190,42 @@ namespace dice::template_library {
             ValuelessByException = 2,
         };
 
-        union {
-            T a_; ///< active if discriminant_ == discriminant_type::First
-            U b_; ///< active if discriminant_ == discriminant_type::Second
+        // Construct the union member with construct_at while retaining list initialization of its value.
+        template<typename V>
+        struct alternative_storage {
+            V value;
+
+            template<typename ...Args>
+            constexpr explicit alternative_storage(Args &&...args)
+                noexcept(noexcept(V{std::forward<Args>(args)...}))
+                : value{std::forward<Args>(args)...} {}
         };
+
+        union storage_type {
+            alternative_storage<T> a_; ///< active if discriminant_ == discriminant_type::First
+            alternative_storage<U> b_; ///< active if discriminant_ == discriminant_type::Second
+
+            constexpr storage_type() noexcept {}
+            constexpr storage_type(storage_type const &) = default;
+            constexpr storage_type(storage_type &&) = default;
+            constexpr storage_type &operator=(storage_type const &) = default;
+            constexpr storage_type &operator=(storage_type &&) = default;
+
+            constexpr ~storage_type() noexcept
+                requires (std::is_trivially_destructible_v<T> && std::is_trivially_destructible_v<U>)
+                = default;
+
+            // variant2 destroys the active alternative using its discriminant.
+            constexpr ~storage_type() noexcept
+                requires (!std::is_trivially_destructible_v<T> || !std::is_trivially_destructible_v<U>)
+            {}
+        } storage_;
         discriminant_type discriminant_;
 
     public:
         constexpr variant2() noexcept(std::is_nothrow_default_constructible_v<T>)
             : discriminant_{discriminant_type::First} {
-            new (&a_) T{};
+            std::construct_at(&storage_.a_);
         }
 
         constexpr variant2(variant2 const &other) noexcept
@@ -211,11 +238,11 @@ namespace dice::template_library {
             : discriminant_{other.discriminant_} {
             switch (discriminant_) {
                 case discriminant_type::First: {
-                    new (&a_) T{other.a_};
+                    std::construct_at(&storage_.a_, other.storage_.a_.value);
                     break;
                 }
                 case discriminant_type::Second: {
-                    new (&b_) U{other.b_};
+                    std::construct_at(&storage_.b_, other.storage_.b_.value);
                     break;
                 }
                 case discriminant_type::ValuelessByException: {
@@ -238,11 +265,11 @@ namespace dice::template_library {
             : discriminant_{other.discriminant_} {
             switch (discriminant_) {
                 case discriminant_type::First: {
-                    new (&a_) T{std::move(other.a_)};
+                    std::construct_at(&storage_.a_, std::move(other.storage_.a_.value));
                     break;
                 }
                 case discriminant_type::Second: {
-                    new (&b_) U{std::move(other.b_)};
+                    std::construct_at(&storage_.b_, std::move(other.storage_.b_.value));
                     break;
                 }
                 case discriminant_type::ValuelessByException: {
@@ -258,46 +285,46 @@ namespace dice::template_library {
 
         constexpr variant2(T const &value) noexcept(std::is_nothrow_copy_constructible_v<T>)
             : discriminant_{discriminant_type::First} {
-            new (&a_) T{value};
+            std::construct_at(&storage_.a_, value);
         }
 
         constexpr variant2(T &&value) noexcept(std::is_nothrow_copy_constructible_v<T>)
             : discriminant_{discriminant_type::First} {
-            new (&a_) T{std::move(value)};
+            std::construct_at(&storage_.a_, std::move(value));
         }
 
         constexpr variant2(U const &value) noexcept(std::is_nothrow_copy_constructible_v<U>)
             : discriminant_{discriminant_type::Second} {
-            new (&b_) U{value};
+            std::construct_at(&storage_.b_, value);
         }
 
         constexpr variant2(U &&value) noexcept(std::is_nothrow_copy_constructible_v<U>)
             : discriminant_{discriminant_type::Second} {
-            new (&b_) U{std::move(value)};
+            std::construct_at(&storage_.b_, std::move(value));
         }
 
         template<typename ...Args>
         constexpr explicit variant2(std::in_place_type_t<T>, Args &&...args) noexcept(std::is_nothrow_constructible_v<T, decltype(std::forward<Args>(args))...>)
             : discriminant_{discriminant_type::First} {
-            new (&a_) T{std::forward<Args>(args)...};
+            std::construct_at(&storage_.a_, std::forward<Args>(args)...);
         }
 
         template<typename ...Args>
         constexpr explicit variant2(std::in_place_type_t<U>, Args &&...args) noexcept(std::is_nothrow_constructible_v<U, decltype(std::forward<Args>(args))...>)
             : discriminant_{discriminant_type::Second} {
-            new (&b_) U{std::forward<Args>(args)...};
+            std::construct_at(&storage_.b_, std::forward<Args>(args)...);
         }
 
         template<typename ...Args>
         constexpr explicit variant2(std::in_place_index_t<0>, Args &&...args) noexcept(std::is_nothrow_constructible_v<T, decltype(std::forward<Args>(args))...>)
             : discriminant_{discriminant_type::First} {
-            new (&a_) T{std::forward<Args>(args)...};
+            std::construct_at(&storage_.a_, std::forward<Args>(args)...);
         }
 
         template<typename ...Args>
         constexpr explicit variant2(std::in_place_index_t<1>, Args &&...args) noexcept(std::is_nothrow_constructible_v<U, decltype(std::forward<Args>(args))...>)
             : discriminant_{discriminant_type::Second} {
-            new (&b_) U{std::forward<Args>(args)...};
+            std::construct_at(&storage_.b_, std::forward<Args>(args)...);
         }
 
         constexpr ~variant2() noexcept requires (std::is_trivially_destructible_v<T> && std::is_trivially_destructible_v<U>)
@@ -308,11 +335,11 @@ namespace dice::template_library {
         {
             switch (discriminant_) {
                 case discriminant_type::First: {
-                    a_.~T();
+                    std::destroy_at(&storage_.a_);
                     break;
                 }
                 case discriminant_type::Second: {
-                    b_.~U();
+                    std::destroy_at(&storage_.b_);
                     break;
                 }
                 case discriminant_type::ValuelessByException: {
@@ -344,16 +371,16 @@ namespace dice::template_library {
                 case discriminant_type::First: {
                     switch (other.discriminant_) {
                         case discriminant_type::First: {
-                            a_ = other.a_;
+                            storage_.a_.value = other.storage_.a_.value;
                             break;
                         }
                         case discriminant_type::Second: {
-                            a_.~T();
-                            DICE_TEMPLATELIBRARY_DETAIL_VARIANT2_TRY(std::is_nothrow_copy_constructible_v<U>, { new (&b_) U{other.b_}; });
+                            std::destroy_at(&storage_.a_);
+                            DICE_TEMPLATELIBRARY_DETAIL_VARIANT2_TRY(std::is_nothrow_copy_constructible_v<U>, { std::construct_at(&storage_.b_, other.storage_.b_.value); });
                             break;
                         }
                         case discriminant_type::ValuelessByException: {
-                            a_.~T();
+                            std::destroy_at(&storage_.a_);
                             break;
                         }
                         default: {
@@ -366,16 +393,16 @@ namespace dice::template_library {
                 case discriminant_type::Second: {
                     switch (other.discriminant_) {
                         case discriminant_type::First: {
-                            b_.~U();
-                            DICE_TEMPLATELIBRARY_DETAIL_VARIANT2_TRY(std::is_nothrow_copy_constructible_v<T>, { new (&a_) T{other.a_}; });
+                            std::destroy_at(&storage_.b_);
+                            DICE_TEMPLATELIBRARY_DETAIL_VARIANT2_TRY(std::is_nothrow_copy_constructible_v<T>, { std::construct_at(&storage_.a_, other.storage_.a_.value); });
                             break;
                         }
                         case discriminant_type::Second: {
-                            b_ = other.b_;
+                            storage_.b_.value = other.storage_.b_.value;
                             break;
                         }
                         case discriminant_type::ValuelessByException: {
-                            b_.~U();
+                            std::destroy_at(&storage_.b_);
                             break;
                         }
                         default: {
@@ -388,11 +415,11 @@ namespace dice::template_library {
                 case discriminant_type::ValuelessByException: {
                     switch (other.discriminant_) {
                         case discriminant_type::First: {
-                            new (&a_) T{other.a_};
+                            std::construct_at(&storage_.a_, other.storage_.a_.value);
                             break;
                         }
                         case discriminant_type::Second: {
-                            new (&b_) U{other.b_};
+                            std::construct_at(&storage_.b_, other.storage_.b_.value);
                             break;
                         }
                         case discriminant_type::ValuelessByException: {
@@ -433,18 +460,18 @@ namespace dice::template_library {
                 case discriminant_type::First: {
                     switch (other.discriminant_) {
                         case discriminant_type::First: {
-                            a_ = std::move(other.a_);
+                            storage_.a_.value = std::move(other.storage_.a_.value);
                             break;
                         }
                         case discriminant_type::Second: {
-                            a_.~T();
+                            std::destroy_at(&storage_.a_);
                             DICE_TEMPLATELIBRARY_DETAIL_VARIANT2_TRY(std::is_nothrow_move_constructible_v<U>, {
-                                new (&b_) U{std::move(other.b_)};
+                                std::construct_at(&storage_.b_, std::move(other.storage_.b_.value));
                             });
                             break;
                         }
                         case discriminant_type::ValuelessByException: {
-                            a_.~T();
+                            std::destroy_at(&storage_.a_);
                             break;
                         }
                         default: {
@@ -457,18 +484,18 @@ namespace dice::template_library {
                 case discriminant_type::Second: {
                     switch (other.discriminant_) {
                         case discriminant_type::First: {
-                            b_.~U();
+                            std::destroy_at(&storage_.b_);
                             DICE_TEMPLATELIBRARY_DETAIL_VARIANT2_TRY(std::is_nothrow_move_constructible_v<T>, {
-                                new (&a_) T{std::move(other.a_)};
+                                std::construct_at(&storage_.a_, std::move(other.storage_.a_.value));
                             });
                             break;
                         }
                         case discriminant_type::Second: {
-                            b_ = std::move(other.b_);
+                            storage_.b_.value = std::move(other.storage_.b_.value);
                             break;
                         }
                         case discriminant_type::ValuelessByException: {
-                            b_.~U();
+                            std::destroy_at(&storage_.b_);
                             break;
                         }
                         default: {
@@ -481,11 +508,11 @@ namespace dice::template_library {
                 case discriminant_type::ValuelessByException: {
                     switch (other.discriminant_) {
                         case discriminant_type::First: {
-                            new (&a_) T{std::move(other.a_)};
+                            std::construct_at(&storage_.a_, std::move(other.storage_.a_.value));
                             break;
                         }
                         case discriminant_type::Second: {
-                            new (&b_) U{std::move(other.b_)};
+                            std::construct_at(&storage_.b_, std::move(other.storage_.b_.value));
                             break;
                         }
                         case discriminant_type::ValuelessByException: {
@@ -516,19 +543,19 @@ namespace dice::template_library {
 
             switch (discriminant_) {
                 case discriminant_type::First: {
-                    a_ = value;
+                    storage_.a_.value = value;
                     break;
                 }
                 case discriminant_type::Second: {
-                    b_.~U();
+                    std::destroy_at(&storage_.b_);
                     DICE_TEMPLATELIBRARY_DETAIL_VARIANT2_TRY(std::is_nothrow_copy_constructible_v<T>, {
-                        new (&a_) T{value};
+                        std::construct_at(&storage_.a_, value);
                     });
                     discriminant_ = discriminant_type::First;
                     break;
                 }
                 case discriminant_type::ValuelessByException: {
-                    new (&a_) T{value};
+                    std::construct_at(&storage_.a_, value);
                     discriminant_ = discriminant_type::First;
                     break;
                 }
@@ -547,19 +574,19 @@ namespace dice::template_library {
 
             switch (discriminant_) {
                 case discriminant_type::First: {
-                    a_ = std::move(value);
+                    storage_.a_.value = std::move(value);
                     break;
                 }
                 case discriminant_type::Second: {
-                    b_.~U();
+                    std::destroy_at(&storage_.b_);
                     DICE_TEMPLATELIBRARY_DETAIL_VARIANT2_TRY(std::is_nothrow_move_constructible_v<T>, {
-                        new (&a_) T{std::move(value)};
+                        std::construct_at(&storage_.a_, std::move(value));
                     });
                     discriminant_ = discriminant_type::First;
                     break;
                 }
                 case discriminant_type::ValuelessByException: {
-                    new (&a_) T{std::move(value)};
+                    std::construct_at(&storage_.a_, std::move(value));
                     discriminant_ = discriminant_type::First;
                     break;
                 }
@@ -577,19 +604,19 @@ namespace dice::template_library {
                                                                 && std::is_nothrow_copy_constructible_v<U>) {
             switch (discriminant_) {
                 case discriminant_type::First: {
-                    a_.~T();
+                    std::destroy_at(&storage_.a_);
                     DICE_TEMPLATELIBRARY_DETAIL_VARIANT2_TRY(std::is_nothrow_copy_constructible_v<U>, {
-                        new (&b_) U{value};
+                        std::construct_at(&storage_.b_, value);
                     });
                     discriminant_ = discriminant_type::Second;
                     break;
                 }
                 case discriminant_type::Second: {
-                    b_ = value;
+                    storage_.b_.value = value;
                     break;
                 }
                 case discriminant_type::ValuelessByException: {
-                    new (&b_) U{value};
+                    std::construct_at(&storage_.b_, value);
                     discriminant_ = discriminant_type::Second;
                     break;
                 }
@@ -606,19 +633,19 @@ namespace dice::template_library {
                                                             && std::is_nothrow_move_constructible_v<U>) {
             switch (discriminant_) {
                 case discriminant_type::First: {
-                    a_.~T();
+                    std::destroy_at(&storage_.a_);
                     DICE_TEMPLATELIBRARY_DETAIL_VARIANT2_TRY(std::is_nothrow_move_constructible_v<U>, {
-                        new (&b_) U{std::move(value)};
+                        std::construct_at(&storage_.b_, std::move(value));
                     });
                     discriminant_ = discriminant_type::Second;
                     break;
                 }
                 case discriminant_type::Second: {
-                    b_ = std::move(value);
+                    storage_.b_.value = std::move(value);
                     break;
                 }
                 case discriminant_type::ValuelessByException: {
-                    new (&b_) U{std::move(value)};
+                    std::construct_at(&storage_.b_, std::move(value));
                     discriminant_ = discriminant_type::Second;
                     break;
                 }
@@ -652,18 +679,18 @@ namespace dice::template_library {
                 if constexpr (std::is_same_v<X, T>) {
                     switch (discriminant_) {
                         case discriminant_type::First: {
-                            a_.~T();
-                            new (&a_) T{std::forward<Args>(args)...};
+                            std::destroy_at(&storage_.a_);
+                            std::construct_at(&storage_.a_, std::forward<Args>(args)...);
                             break;
                         }
                         case discriminant_type::Second: {
-                            b_.~U();
-                            new (&a_) T{std::forward<Args>(args)...};
+                            std::destroy_at(&storage_.b_);
+                            std::construct_at(&storage_.a_, std::forward<Args>(args)...);
                             discriminant_ = discriminant_type::First;
                             break;
                         }
                         case discriminant_type::ValuelessByException: {
-                            new (&a_) T{std::forward<Args>(args)...};
+                            std::construct_at(&storage_.a_, std::forward<Args>(args)...);
                             discriminant_ = discriminant_type::First;
                             break;
                         }
@@ -673,22 +700,22 @@ namespace dice::template_library {
                         }
                     }
 
-                    return a_;
+                    return storage_.a_.value;
                 } else {
                     switch (discriminant_) {
                         case discriminant_type::First: {
-                            a_.~T();
-                            new (&b_) U{std::forward<Args>(args)...};
+                            std::destroy_at(&storage_.a_);
+                            std::construct_at(&storage_.b_, std::forward<Args>(args)...);
                             discriminant_ = discriminant_type::Second;
                             break;
                         }
                         case discriminant_type::Second: {
-                            b_.~U();
-                            new (&b_) U{std::forward<Args>(args)...};
+                            std::destroy_at(&storage_.b_);
+                            std::construct_at(&storage_.b_, std::forward<Args>(args)...);
                             break;
                         }
                         case discriminant_type::ValuelessByException: {
-                            new (&b_) U{std::forward<Args>(args)...};
+                            std::construct_at(&storage_.b_, std::forward<Args>(args)...);
                             discriminant_ = discriminant_type::Second;
                             break;
                         }
@@ -698,7 +725,7 @@ namespace dice::template_library {
                         }
                     }
 
-                    return b_;
+                    return storage_.b_.value;
                 }
             } catch (...) {
                 discriminant_ = discriminant_type::ValuelessByException;
@@ -728,10 +755,10 @@ namespace dice::template_library {
 
             switch (discriminant_) {
                 case discriminant_type::First: {
-                    return a_ == other.a_;
+                    return storage_.a_.value == other.storage_.a_.value;
                 }
                 case discriminant_type::Second: {
-                    return b_ == other.b_;
+                    return storage_.b_.value == other.storage_.b_.value;
                 }
                 case discriminant_type::ValuelessByException: {
                     return true;
@@ -760,10 +787,10 @@ namespace dice::template_library {
 
             switch (discriminant_) {
                 case discriminant_type::First: {
-                    return static_cast<ret_type>(a_ <=> other.a_);
+                    return static_cast<ret_type>(storage_.a_.value <=> other.storage_.a_.value);
                 }
                 case discriminant_type::Second: {
-                    return static_cast<ret_type>(b_ <=> other.b_);
+                    return static_cast<ret_type>(storage_.b_.value <=> other.storage_.b_.value);
                 }
                 case discriminant_type::ValuelessByException: {
                     return ret_type::equivalent;
